@@ -1,6 +1,6 @@
 /* Мысли — сервис-воркер: офлайн-оболочка и свежие обновления с репозитория. */
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const CACHE = `mysli-${VERSION}`;
 const SHELL = [
   './',

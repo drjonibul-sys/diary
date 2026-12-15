@@ -6,7 +6,7 @@
    ====================================================================== */
 
 const APP_NAME = 'Мысли';
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
 
 /* ---------- Даты ---------- */
@@ -195,7 +195,22 @@ const state = {
     checkedAt: null,
     lastCheckAt: 0,
     error: false
-  }
+  },
+  lock: {
+    enabled: false,
+    salt: '',
+    hash: '',
+    iterations: 150000,
+    faceId: false,
+    credentialId: '',
+    faceIdAvailable: false,
+    locked: false,
+    busy: false,
+    autoTried: false
+  },
+  passcodeDraft: null,
+  lockAttempt: '',
+  lockError: ''
 };
 
 /* ---------- Хранилище на устройстве ---------- */
@@ -274,6 +289,428 @@ async function loadState() {
   if (typeof lastBackup === 'number') {
     state.backup.lastSavedAt = lastBackup;
   }
+
+  const record = await idbGet('lock');
+  if (record && record.hash && record.salt) {
+    state.lock.enabled = !!record.enabled;
+    state.lock.salt = record.salt;
+    state.lock.hash = record.hash;
+    state.lock.iterations = record.iterations || 150000;
+    state.lock.faceId = !!record.faceId;
+    state.lock.credentialId = record.credentialId || '';
+    state.lock.locked = !!record.enabled;
+    state.lock.autoTried = false;
+  }
+}
+
+/* ---------- Код-пароль и Face ID ---------- */
+
+const ICON_LOCK = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>';
+
+function randomBytes(length) {
+  const bytes = new Uint8Array(length);
+  if (window.crypto && window.crypto.getRandomValues) {
+    window.crypto.getRandomValues(bytes);
+  } else {
+    for (let index = 0; index < bytes.length; index += 1) {
+      bytes[index] = Math.floor(Math.random() * 256);
+    }
+  }
+  return bytes;
+}
+
+function bytesToBase64(bytes) {
+  let binary = '';
+  bytes.forEach((byte) => {
+    binary += String.fromCharCode(byte);
+  });
+  return window.btoa(binary);
+}
+
+function base64ToBytes(text) {
+  const binary = window.atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
+async function hashPasscode(passcode, salt, iterations) {
+  if (!window.crypto || !window.crypto.subtle) {
+    return null;
+  }
+  try {
+    const encoder = new TextEncoder();
+    const keyMaterial = await window.crypto.subtle.importKey(
+      'raw',
+      encoder.encode(passcode),
+      'PBKDF2',
+      false,
+      ['deriveBits']
+    );
+    const bits = await window.crypto.subtle.deriveBits(
+      {
+        name: 'PBKDF2',
+        salt: base64ToBytes(salt),
+        iterations,
+        hash: 'SHA-256'
+      },
+      keyMaterial,
+      256
+    );
+    return bytesToBase64(new Uint8Array(bits));
+  } catch (error) {
+    return null;
+  }
+}
+
+function lockRecord() {
+  const lock = state.lock;
+  if (!lock.salt || !lock.hash) {
+    return null;
+  }
+  return {
+    enabled: !!lock.enabled,
+    salt: lock.salt,
+    hash: lock.hash,
+    iterations: lock.iterations,
+    faceId: !!lock.faceId,
+    credentialId: lock.credentialId || ''
+  };
+}
+
+async function persistLock() {
+  await idbSet('lock', lockRecord());
+}
+
+async function verifyPasscode(passcode) {
+  const lock = state.lock;
+  if (!lock.salt || !lock.hash) {
+    return false;
+  }
+  const hash = await hashPasscode(passcode, lock.salt, lock.iterations);
+  return !!hash && hash === lock.hash;
+}
+
+async function saveNewPasscode(passcode) {
+  const salt = bytesToBase64(randomBytes(16));
+  const iterations = 150000;
+  const hash = await hashPasscode(passcode, salt, iterations);
+  if (!hash) {
+    return false;
+  }
+  const lock = state.lock;
+  lock.salt = salt;
+  lock.hash = hash;
+  lock.iterations = iterations;
+  lock.enabled = true;
+  await persistLock();
+  return true;
+}
+
+async function clearLock() {
+  const lock = state.lock;
+  lock.enabled = false;
+  lock.salt = '';
+  lock.hash = '';
+  lock.faceId = false;
+  lock.credentialId = '';
+  lock.locked = false;
+  lock.busy = false;
+  lock.autoTried = false;
+  state.lockAttempt = '';
+  state.lockError = '';
+  await idbSet('lock', null);
+}
+
+function lockApp() {
+  const lock = state.lock;
+  if (!lock.enabled) {
+    return;
+  }
+  lock.locked = true;
+  lock.autoTried = false;
+  lock.busy = false;
+  state.passcodeDraft = null;
+  state.lockAttempt = '';
+  state.lockError = '';
+  render();
+}
+
+function unlockApp() {
+  const lock = state.lock;
+  lock.locked = false;
+  lock.autoTried = false;
+  lock.busy = false;
+  state.lockAttempt = '';
+  state.lockError = '';
+  render();
+}
+
+async function refreshFaceIdAvailability() {
+  let available = false;
+  try {
+    if (window.PublicKeyCredential
+      && typeof window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable === 'function') {
+      available = await window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+    }
+  } catch (error) {
+    available = false;
+  }
+
+  if (available !== state.lock.faceIdAvailable) {
+    state.lock.faceIdAvailable = available;
+    if (state.view === 'settings' && !(state.lock.enabled && state.lock.locked)) {
+      render();
+    }
+  }
+}
+
+async function enableFaceId() {
+  const lock = state.lock;
+  if (lock.busy) {
+    return;
+  }
+  if (!lock.faceIdAvailable) {
+    showToast('Face ID здесь недоступен — дневник открывается кодом-паролем.');
+    render();
+    return;
+  }
+
+  lock.busy = true;
+  render();
+
+  try {
+    if (!navigator.credentials || typeof navigator.credentials.create !== 'function') {
+      throw new Error('unsupported');
+    }
+    const credential = await navigator.credentials.create({
+      publicKey: {
+        challenge: randomBytes(32),
+        rp: { name: APP_NAME },
+        user: {
+          id: randomBytes(16),
+          name: 'mysli',
+          displayName: APP_NAME
+        },
+        pubKeyCredParams: [
+          { type: 'public-key', alg: -7 },
+          { type: 'public-key', alg: -257 }
+        ],
+        authenticatorSelection: {
+          authenticatorAttachment: 'platform',
+          userVerification: 'required',
+          residentKey: 'preferred'
+        },
+        timeout: 60000,
+        attestation: 'none'
+      }
+    });
+    if (!credential) {
+      throw new Error('cancelled');
+    }
+    lock.credentialId = bytesToBase64(new Uint8Array(credential.rawId));
+    lock.faceId = true;
+    lock.busy = false;
+    await persistLock();
+    showToast('Face ID подключён.');
+  } catch (error) {
+    lock.faceId = false;
+    lock.credentialId = '';
+    lock.busy = false;
+    showToast('Face ID не подключён.');
+  }
+
+  render();
+}
+
+async function disableFaceId() {
+  const lock = state.lock;
+  lock.faceId = false;
+  lock.credentialId = '';
+  await persistLock();
+  render();
+}
+
+async function unlockWithFaceId() {
+  const lock = state.lock;
+  if (lock.busy) {
+    return;
+  }
+  if (!lock.faceId || !lock.credentialId) {
+    return;
+  }
+  lock.busy = true;
+  state.lockError = '';
+  render();
+
+  try {
+    if (!navigator.credentials || typeof navigator.credentials.get !== 'function') {
+      throw new Error('unsupported');
+    }
+    const credential = await navigator.credentials.get({
+      publicKey: {
+        challenge: randomBytes(32),
+        allowCredentials: [{
+          type: 'public-key',
+          id: base64ToBytes(lock.credentialId),
+          transports: ['internal']
+        }],
+        userVerification: 'required',
+        timeout: 60000
+      }
+    });
+    lock.busy = false;
+    if (credential) {
+      unlockApp();
+    } else {
+      state.lockError = 'Face ID не подтвердил личность — введите код-пароль.';
+      render();
+    }
+  } catch (error) {
+    lock.busy = false;
+    state.lockError = 'Face ID не подтвердил личность — введите код-пароль.';
+    render();
+  }
+}
+
+function autoFaceId() {
+  const lock = state.lock;
+  if (lock.busy || lock.autoTried) {
+    return;
+  }
+  if (!lock.faceId || !lock.credentialId) {
+    return;
+  }
+  if (!lock.locked) {
+    return;
+  }
+  lock.autoTried = true;
+  window.setTimeout(() => {
+    if (state.lock.enabled && state.lock.locked) {
+      unlockWithFaceId();
+    }
+  }, 350);
+}
+
+async function unlockWithPasscode() {
+  const lock = state.lock;
+  if (lock.busy) {
+    return;
+  }
+  lock.busy = true;
+  state.lockError = '';
+  render();
+
+  const ok = await verifyPasscode(String(state.lockAttempt || '').trim());
+  lock.busy = false;
+
+  if (ok) {
+    unlockApp();
+  } else {
+    state.lockAttempt = '';
+    state.lockError = 'Неверный код-пароль.';
+    state.focusBind = 'lockInput';
+    render();
+  }
+}
+
+function openPasscode(purpose) {
+  state.passcodeDraft = {
+    purpose,
+    step: purpose === 'set' ? 'first' : 'current',
+    value: '',
+    first: '',
+    error: ''
+  };
+  state.focusBind = 'passcode';
+  render();
+}
+
+async function passcodeNext() {
+  const draft = state.passcodeDraft;
+  if (!draft) {
+    return;
+  }
+  const value = String(draft.value || '').trim();
+
+  if (!/^\d{4,8}$/.test(value)) {
+    draft.error = 'Код-пароль — от 4 до 8 цифр.';
+    state.focusBind = 'passcode';
+    render();
+    return;
+  }
+
+  if (draft.purpose === 'remove') {
+    const ok = await verifyPasscode(value);
+    if (!ok) {
+      draft.value = '';
+      draft.error = 'Неверный код-пароль.';
+      state.focusBind = 'passcode';
+      render();
+      return;
+    }
+    await clearLock();
+    state.passcodeDraft = null;
+    showToast('Замок снят.');
+    render();
+    return;
+  }
+
+  if (draft.purpose === 'change' && draft.step === 'current') {
+    const ok = await verifyPasscode(value);
+    if (!ok) {
+      draft.value = '';
+      draft.error = 'Неверный код-пароль.';
+      state.focusBind = 'passcode';
+      render();
+      return;
+    }
+    draft.step = 'first';
+    draft.value = '';
+    draft.first = '';
+    draft.error = '';
+    state.focusBind = 'passcode';
+    render();
+    return;
+  }
+
+  if (draft.step === 'first') {
+    draft.first = value;
+    draft.step = 'second';
+    draft.value = '';
+    draft.error = '';
+    state.focusBind = 'passcode';
+    render();
+    return;
+  }
+
+  if (value !== draft.first) {
+    draft.step = 'first';
+    draft.first = '';
+    draft.value = '';
+    draft.error = 'Коды не совпали — задайте код-пароль заново.';
+    state.focusBind = 'passcode';
+    render();
+    return;
+  }
+
+  const saved = await saveNewPasscode(value);
+  if (!saved) {
+    draft.value = '';
+    draft.error = 'Не удалось сохранить код-пароль — нужен защищённый адрес (https).';
+    state.focusBind = 'passcode';
+    render();
+    return;
+  }
+
+  state.passcodeDraft = null;
+  state.lock.locked = false;
+  state.lockError = '';
+  state.lockAttempt = '';
+  showToast('Код-пароль задан, замок включён.');
+  render();
 }
 
 /* Сохранение данных на устройстве — только после ввода новой информации. */
@@ -1400,6 +1837,42 @@ function exportRow(title, action) {
     </button>`;
 }
 
+function lockSection() {
+  const lock = state.lock;
+  const hasCode = !!lock.hash && !!lock.salt;
+  const parts = ['<div class="settings-section"><div class="caption">ЗАМОК</div>'];
+
+  if (!hasCode) {
+    parts.push('<p class="note-line">Дневник закрывается код-паролем при возвращении в приложение и при открытии.</p>');
+    parts.push('<div class="stack"><button class="link" data-action="passcode-set">Задать код-пароль</button></div>');
+  } else {
+    parts.push(`<label class="switch-row">
+        <span>Закрывать приложение</span>
+        <input type="checkbox" data-change="lock-enabled"${lock.enabled ? ' checked' : ''}>
+      </label>`);
+
+    if (lock.faceIdAvailable) {
+      parts.push(`<label class="switch-row">
+          <span>Открывать по Face ID</span>
+          <input type="checkbox" data-change="lock-faceid"${lock.faceId ? ' checked' : ''}${lock.busy ? ' disabled' : ''}>
+        </label>`);
+    } else {
+      parts.push('<p class="note-line">Face ID на этом устройстве недоступен — дневник открывается кодом-паролем.</p>');
+    }
+
+    parts.push(`<div class="stack">
+        <button class="link" data-action="passcode-change">Изменить код-пароль</button>
+        <button class="link danger" data-action="passcode-remove">Снять замок</button>
+        ${lock.enabled ? '<button class="link" data-action="lock-now">Запереть сейчас</button>' : ''}
+      </div>`);
+
+    parts.push('<p class="note-line">Код-пароль хранится на устройстве в виде хэша. Face ID открывает дневник без ввода кода.</p>');
+  }
+
+  parts.push('</div>');
+  return parts.join('');
+}
+
 function settingsView() {
   const backup = state.backup;
   const update = state.update;
@@ -1444,6 +1917,8 @@ function settingsView() {
         </button>
         <div class="divider"></div>
       </div>
+
+      ${lockSection()}
 
       <div class="settings-section">
         <div class="caption">ЭКСПОРТ</div>
@@ -1670,6 +2145,68 @@ function download(fileName, content, type) {
   window.setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
+/* ---------- Замок ---------- */
+
+function lockScreenView() {
+  const lock = state.lock;
+  const parts = [];
+
+  parts.push(`<span class="lock-icon">${ICON_LOCK}</span>`);
+  parts.push('<h1 class="headline">Мысли</h1>');
+  parts.push('<p class="faint">Дневник заперт</p>');
+  parts.push(`<input class="lock-input" type="password" inputmode="numeric" autocomplete="off" data-bind="lockInput" placeholder="Код-пароль" value="${esc(state.lockAttempt)}" maxlength="8">`);
+  parts.push(`<button class="primary" data-action="unlock-passcode"${lock.busy ? ' disabled' : ''}>Разблокировать</button>`);
+
+  if (lock.faceId && lock.credentialId) {
+    parts.push(`<button class="pill-btn" data-action="unlock-faceid"${lock.busy ? ' disabled' : ''}>По Face ID</button>`);
+  }
+
+  if (state.lockError) {
+    parts.push(`<p class="hint-text">${esc(state.lockError)}</p>`);
+  }
+
+  return `<div class="lock-screen"><div class="lock-inner">${parts.join('')}</div></div>`;
+}
+
+function passcodeSheet() {
+  const draft = state.passcodeDraft;
+  if (!draft) {
+    return '';
+  }
+
+  const heading = { set: 'Код-пароль', change: 'Смена кода-пароля', remove: 'Снять замок' }[draft.purpose] || 'Код-пароль';
+  let prompt = 'Код-пароль';
+  if (draft.purpose === 'set') {
+    prompt = draft.step === 'second' ? 'Повторите код-пароль' : 'Новый код-пароль';
+  } else if (draft.purpose === 'change') {
+    if (draft.step === 'current') {
+      prompt = 'Текущий код-пароль';
+    } else if (draft.step === 'first') {
+      prompt = 'Новый код-пароль';
+    } else {
+      prompt = 'Повторите новый код-пароль';
+    }
+  } else if (draft.purpose === 'remove') {
+    prompt = 'Текущий код-пароль';
+  }
+
+  return `<div class="sheet-backdrop">
+      <div class="sheet">
+        <header class="sheet-bar">
+          <span class="quiet">${esc(heading)}</span>
+          <button class="link strong" data-action="passcode-next">Далее</button>
+        </header>
+        <div class="sheet-body">
+          <p class="note-line">${esc(prompt)}</p>
+          <input class="passcode-input" type="password" inputmode="numeric" autocomplete="off" data-bind="passcode" value="${esc(draft.value)}" maxlength="8">
+          <p class="note-line">От 4 до 8 цифр.</p>
+          ${draft.error ? `<p class="hint-text accent">${esc(draft.error)}</p>` : ''}
+          <button class="link" data-action="passcode-cancel">Отмена</button>
+        </div>
+      </div>
+    </div>`;
+}
+
 /* ---------- Сборка экрана ---------- */
 
 function tabButton(tab) {
@@ -1703,6 +2240,9 @@ function currentContent() {
 }
 
 function shell() {
+  if (state.lock.enabled && state.lock.locked) {
+    return lockScreenView();
+  }
   if (state.print) {
     return printView();
   }
@@ -1714,7 +2254,8 @@ function shell() {
       ${tabs}
     </div>
     ${editorView()}
-    ${noteEditorView()}`;
+    ${noteEditorView()}
+    ${passcodeSheet()}`;
 }
 
 function render(preserveScroll) {
@@ -2239,6 +2780,31 @@ function onClick(event) {
     case 'apply-update':
       applyUpdate();
       break;
+    case 'passcode-set':
+      openPasscode('set');
+      break;
+    case 'passcode-change':
+      openPasscode('change');
+      break;
+    case 'passcode-remove':
+      openPasscode('remove');
+      break;
+    case 'passcode-next':
+      passcodeNext();
+      break;
+    case 'passcode-cancel':
+      state.passcodeDraft = null;
+      render();
+      break;
+    case 'unlock-passcode':
+      unlockWithPasscode();
+      break;
+    case 'unlock-faceid':
+      unlockWithFaceId();
+      break;
+    case 'lock-now':
+      lockApp();
+      break;
     case 'export-pdf-today':
       exportPDF('today');
       break;
@@ -2276,6 +2842,16 @@ function onInput(event) {
     return;
   }
 
+  if (bind === 'lockInput') {
+    state.lockAttempt = element.value;
+    return;
+  }
+
+  if (bind === 'passcode' && state.passcodeDraft) {
+    state.passcodeDraft.value = element.value;
+    return;
+  }
+
   if (state.draft) {
     if (bind === 'title') {
       state.draft.title = element.value;
@@ -2309,6 +2885,28 @@ function onInput(event) {
 function onChange(event) {
   const element = event.target;
   if (!element) {
+    return;
+  }
+
+  if (element.dataset && element.dataset.change === 'lock-enabled') {
+    const lock = state.lock;
+    if (element.checked && (!lock.hash || !lock.salt)) {
+      element.checked = false;
+      openPasscode('set');
+      return;
+    }
+    lock.enabled = element.checked;
+    persistLock();
+    render();
+    return;
+  }
+
+  if (element.dataset && element.dataset.change === 'lock-faceid') {
+    if (element.checked) {
+      enableFaceId();
+    } else {
+      disableFaceId();
+    }
     return;
   }
 
@@ -2351,6 +2949,23 @@ function init() {
   document.addEventListener('input', onInput);
   document.addEventListener('change', onChange);
 
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') {
+      return;
+    }
+    const tag = event.target && event.target.tagName;
+    if (tag === 'BUTTON') {
+      return;
+    }
+    if (state.lock.enabled && state.lock.locked) {
+      event.preventDefault();
+      unlockWithPasscode();
+    } else if (state.passcodeDraft) {
+      event.preventDefault();
+      passcodeNext();
+    }
+  });
+
   window.addEventListener('afterprint', () => {
     if (state.print) {
       state.print = null;
@@ -2359,16 +2974,31 @@ function init() {
   });
 
   document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      if (state.lock.enabled) {
+        lockApp();
+      }
+      return;
+    }
     if (document.visibilityState === 'visible') {
       checkUpdateSoon(false);
+      if (state.lock.enabled && state.lock.locked) {
+        if (!state.lock.busy) {
+          state.lockError = '';
+          render();
+        }
+        autoFaceId();
+      }
     }
   });
 
   registerSW();
+  refreshFaceIdAvailability();
 
   loadState().then(() => {
     render();
     checkUpdateSoon(false);
+    autoFaceId();
   });
 }
 
