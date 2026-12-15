@@ -1,0 +1,13 @@
+{
+  "name": "Мысли",
+  "short_name": "Мысли",
+  "description": "Личный дневник на бумаге: мысли, наблюдения и итоги дня.",
+  "lang": "ru",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F7F2E8",
+  "theme_color": "#F7F2E8"
+}
