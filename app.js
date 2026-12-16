@@ -6,7 +6,7 @@
    ====================================================================== */
 
 const APP_NAME = 'Мысли';
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.0';
 const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
 
 /* ---------- Даты ---------- */
@@ -218,7 +218,8 @@ const state = {
   passcodeDraft: null,
   lockAttempt: '',
   lockError: '',
-  restoreSheet: false
+  restoreSheet: false,
+  canCapture: false
 };
 
 /* ---------- Хранилище на устройстве ---------- */
@@ -2191,6 +2192,7 @@ function editorView() {
             <div class="caption">ФОТОГРАФИИ</div>
             ${photos}
             <label class="pill-btn">Добавить фото<input type="file" accept="image/*" multiple data-photo="draft" hidden></label>
+            ${state.canCapture ? '<label class="pill-btn">Снять фото<input type="file" accept="image/*" capture="environment" data-photo="draft" hidden></label>' : ''}
           </div>
 
           <div class="section">
@@ -3531,6 +3533,9 @@ function onChange(event) {
 /* ---------- Запуск ---------- */
 
 function init() {
+  state.canCapture = typeof window.matchMedia === 'function'
+    && window.matchMedia('(pointer: coarse)').matches;
+
   document.addEventListener('click', onClick);
   document.addEventListener('input', onInput);
   document.addEventListener('change', onChange);
