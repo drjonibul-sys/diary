@@ -871,7 +871,8 @@ mark {
   font-size: 14px;
 }
 
-.time-row input[type="time"] {
+.time-row input[type="time"],
+.time-row input[type="date"] {
   border: 0;
   background: none;
   font-size: 16px;

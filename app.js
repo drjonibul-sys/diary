@@ -6,7 +6,7 @@
    ====================================================================== */
 
 const APP_NAME = 'Мысли';
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
 
 /* ---------- Даты ---------- */
@@ -2096,10 +2096,15 @@ function editorView() {
   return `<div class="sheet-backdrop">
       <div class="sheet">
         <header class="sheet-bar">
-          <span class="quiet">${esc(longDate(draft.date))}</span>
+          <span class="quiet">Мысль</span>
           <button class="link strong" data-action="save-entry">Готово</button>
         </header>
         <div class="sheet-body">
+          <label class="time-row">
+            <span class="quiet">Дата</span>
+            <input type="date" data-bind="thoughtDate" value="${esc(draft.date || '')}">
+          </label>
+
           <label class="time-row">
             <span class="quiet">Время</span>
             <input type="time" data-bind="thoughtTime" value="${esc(draft.time || '')}">
@@ -2551,9 +2556,9 @@ function openEditor(date, thoughtId) {
     : null;
 
   if (existing) {
-    state.draft = Object.assign(clone(existing), { date, isNew: false });
+    state.draft = Object.assign(clone(existing), { date, fromDate: date, isNew: false });
   } else {
-    state.draft = Object.assign(newThought(), { date, isNew: true });
+    state.draft = Object.assign(newThought(), { date, fromDate: null, isNew: true });
   }
 
   state.hintIndex = 0;
@@ -2562,14 +2567,18 @@ function openEditor(date, thoughtId) {
   render();
 }
 
+function validDayKey(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''));
+}
+
 async function saveThought() {
   const draft = state.draft;
   if (!draft) {
     return;
   }
 
-  const date = draft.date;
-  const entry = state.entries[date];
+  const origin = draft.fromDate || null;
+  const currentDate = validDayKey(draft.date) ? draft.date : (origin || todayKey());
   const now = Date.now();
   state.draft = null;
 
@@ -2584,19 +2593,37 @@ async function saveThought() {
   };
 
   if (isThoughtEmpty(thought)) {
-    if (!draft.isNew && entry) {
-      entry.thoughts = (entry.thoughts || []).filter((item) => item.id !== thought.id);
-      entry.updatedAt = now;
-      if (isEmpty(entry)) {
-        delete state.entries[date];
+    if (!draft.isNew && origin) {
+      const source = state.entries[origin];
+      if (source) {
+        source.thoughts = (source.thoughts || []).filter((item) => item.id !== thought.id);
+        source.updatedAt = now;
+        if (isEmpty(source)) {
+          delete state.entries[origin];
+        }
+        await persist();
       }
-      await persist();
     }
     render();
     return;
   }
 
-  const target = entry || newEntry(date);
+  // При переносе мысль убирается из прежнего дня; пустой прежний день удаляется.
+  if (!draft.isNew && origin) {
+    const source = state.entries[origin];
+    if (source) {
+      const before = (source.thoughts || []).length;
+      source.thoughts = (source.thoughts || []).filter((item) => item.id !== thought.id);
+      if (source.thoughts.length !== before) {
+        source.updatedAt = now;
+        if (isEmpty(source)) {
+          delete state.entries[origin];
+        }
+      }
+    }
+  }
+
+  const target = state.entries[currentDate] || newEntry(currentDate);
   target.thoughts = target.thoughts || [];
   const index = target.thoughts.findIndex((item) => item.id === thought.id);
   if (index >= 0) {
@@ -2606,9 +2633,15 @@ async function saveThought() {
   }
   target.thoughts = sortedThoughts(target);
   target.updatedAt = now;
-  state.entries[date] = target;
+  state.entries[currentDate] = target;
   await persist();
-  render();
+
+  // После переноса открывается страница нового дня.
+  if (origin && origin !== currentDate) {
+    openDay(currentDate);
+  } else {
+    render();
+  }
 }
 
 async function deleteThought() {
@@ -3180,6 +3213,8 @@ function onInput(event) {
       state.newTag = element.value;
     } else if (bind === 'thoughtTime') {
       state.draft.time = element.value;
+    } else if (bind === 'thoughtDate' && validDayKey(element.value)) {
+      state.draft.date = element.value;
     }
     return;
   }
