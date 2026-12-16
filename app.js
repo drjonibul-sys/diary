@@ -6,7 +6,7 @@
    ====================================================================== */
 
 const APP_NAME = 'Мысли';
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
 
 /* ---------- Даты ---------- */
@@ -116,6 +116,41 @@ function addDaysKey(key, delta) {
   return keyOf(date);
 }
 
+function mondayOf(key) {
+  const date = dateOf(key);
+  const shift = (date.getDay() + 6) % 7;
+  return addDaysKey(key, -shift);
+}
+
+function weekTitle(startKey) {
+  const start = dateOf(startKey);
+  const end = dateOf(addDaysKey(startKey, 6));
+  const currentYear = new Date().getFullYear();
+
+  if (start.getMonth() === end.getMonth() && start.getFullYear() === end.getFullYear()) {
+    const year = start.getFullYear() === currentYear ? '' : ` ${start.getFullYear()}`;
+    return `Неделя \u00B7 ${start.getDate()}\u2013${end.getDate()} ${MONTHS_GEN[start.getMonth()]}${year}`;
+  }
+
+  const left = `${start.getDate()} ${MONTHS_GEN[start.getMonth()]}`
+    + (start.getFullYear() === currentYear ? '' : ` ${start.getFullYear()}`);
+  const right = `${end.getDate()} ${MONTHS_GEN[end.getMonth()]}`
+    + (end.getFullYear() === currentYear ? '' : ` ${end.getFullYear()}`);
+  return `Неделя \u00B7 ${left} \u2013 ${right}`;
+}
+
+function thoughtsWord(count) {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) {
+    return 'мысль';
+  }
+  if (mod10 >= 2 && mod10 <= 4 && !(mod100 >= 12 && mod100 <= 14)) {
+    return 'мысли';
+  }
+  return 'мыслей';
+}
+
 function daysWord(count) {
   const mod10 = count % 10;
   const mod100 = count % 100;
@@ -174,6 +209,7 @@ const state = {
   dayKey: null,
   tagName: null,
   calendarMonth: currentMonth(),
+  weekStart: mondayOf(todayKey()),
   calendarSelected: null,
   summaryMonth: currentMonth(),
   search: '',
@@ -1333,6 +1369,14 @@ function openSummary(month) {
   scrollTop();
 }
 
+function openWeek(dateKey) {
+  pushHistory();
+  state.weekStart = mondayOf(dateKey && validDayKey(dateKey) ? dateKey : todayKey());
+  state.view = 'week';
+  render();
+  scrollTop();
+}
+
 function back() {
   const previous = state.history.pop();
   if (!previous) {
@@ -1522,6 +1566,7 @@ function todayView() {
     + (has && entry.important
       ? `<span class="dot-sep"></span><span class="mark">${ICON_BOOKMARK} важный день</span>`
       : '')
+    + '<button class="link small week-link" data-action="open-week">Неделя</button>'
     + '</div>');
 
   const title = has ? String(entry.title || '').trim() : '';
@@ -1654,7 +1699,10 @@ function calendarView() {
         <button class="icon-btn" data-action="cal-shift" data-delta="-1" aria-label="Предыдущий месяц">\u2039</button>
         <div class="cal-title-wrap">
           <span class="cal-title">${esc(monthTitle(month))}</span>
-          <button class="link small" data-action="open-summary" data-month="${esc(month)}">Итоги</button>
+          <span class="cal-links">
+            <button class="link small" data-action="open-summary" data-month="${esc(month)}">Итоги</button>
+            <button class="link small" data-action="open-week"${state.calendarSelected ? ` data-date="${esc(state.calendarSelected)}"` : ''}>Неделя</button>
+          </span>
         </div>
         <button class="icon-btn" data-action="cal-shift" data-delta="1" aria-label="Следующий месяц">\u203A</button>
       </div>
@@ -1703,6 +1751,72 @@ function dayView() {
   } else {
     parts.push(emptyCard('В этот день записи нет.', 'Можно написать её задним числом — день сохранит дату.'));
     parts.push(`<button class="primary narrow" data-action="add-thought" data-date="${esc(key)}">Написать</button>`);
+  }
+
+  return `<div class="stack">${parts.join('')}</div>`;
+}
+
+/* ---------- Экран «Неделя» ---------- */
+
+function weekView() {
+  const start = state.weekStart || mondayOf(todayKey());
+  const today = todayKey();
+  const parts = [];
+
+  parts.push(`<div class="cal-head">
+      <button class="icon-btn" data-action="week-shift" data-delta="-1" aria-label="Предыдущая неделя">\u2039</button>
+      <span class="cal-title">${esc(weekTitle(start))}</span>
+      <button class="icon-btn" data-action="week-shift" data-delta="1" aria-label="Следующая неделя">\u203A</button>
+    </div>`);
+
+  parts.push(`<div class="page-head" style="margin-bottom:2px">
+      <button class="link" data-action="back">\u2039 Назад</button>
+      <span></span>
+    </div>`);
+
+  const rows = [];
+  let hasAny = false;
+
+  for (let offset = 0; offset < 7; offset += 1) {
+    const key = addDaysKey(start, offset);
+    const entry = state.entries[key];
+    const has = entry && !isEmpty(entry);
+    if (has) {
+      hasAny = true;
+    }
+
+    const thoughts = has ? sortedThoughts(entry).filter((thought) => !isThoughtEmpty(thought)) : [];
+    const count = thoughts.length;
+    const mood = has ? moodTitle(entry.mood) : '';
+    const preview = has ? previewText(entry) : '';
+    const isToday = key === today;
+
+    let inner = '<span class="week-row-head">';
+    inner += `<span class="week-day">${esc(longDate(key))}</span>`;
+    if (isToday) {
+      inner += '<span class="week-dot"></span>';
+    }
+    if (mood) {
+      inner += `<span class="week-mood">${esc(mood)}</span>`;
+    } else if (has && entry.important) {
+      inner += '<span class="week-dot"></span>';
+    }
+    inner += '</span>';
+
+    if (count > 0) {
+      inner += `<span class="week-count">${count} ${esc(thoughtsWord(count))}</span>`;
+    }
+    if (preview) {
+      inner += `<span class="week-preview">${esc(preview)}</span>`;
+    }
+
+    rows.push(`<button class="week-row" data-action="open-day" data-date="${esc(key)}">${inner}</button>`);
+  }
+
+  if (!hasAny) {
+    parts.push('<div class="empty">На этой неделе записей нет.</div>');
+  } else {
+    parts.push(rows.join('<div class="hairline"></div>'));
   }
 
   return `<div class="stack">${parts.join('')}</div>`;
@@ -2653,6 +2767,8 @@ function currentContent() {
       return allTagsView();
     case 'summary':
       return summaryView();
+    case 'week':
+      return weekView();
     default:
       return todayView();
   }
@@ -3296,6 +3412,13 @@ function onClick(event) {
       break;
     case 'open-summary':
       openSummary(target.dataset.month);
+      break;
+    case 'open-week':
+      openWeek(target.dataset.date);
+      break;
+    case 'week-shift':
+      state.weekStart = addDaysKey(state.weekStart || mondayOf(todayKey()), (Number(target.dataset.delta) || 1) * 7);
+      render();
       break;
     case 'summary-shift':
       state.summaryMonth = shiftMonthKey(state.summaryMonth, Number(target.dataset.delta) || 1);

@@ -1184,3 +1184,69 @@ mark {
 .title-input.medium {
   font-size: 22px;
 }
+
+
+
+/* ---------- Неделя ---------- */
+
+.week-link {
+  margin-left: auto;
+}
+
+.cal-links {
+  display: flex;
+  gap: 12px;
+}
+
+.week-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  padding: 16px 0;
+  background: none;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.week-row-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  flex-wrap: wrap;
+}
+
+.week-day {
+  font-size: 15px;
+}
+
+.week-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink);
+  flex: 0 0 auto;
+}
+
+.week-mood {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.week-count {
+  font-size: 13px;
+  color: var(--faint);
+}
+
+.week-preview {
+  font-size: 16px;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
