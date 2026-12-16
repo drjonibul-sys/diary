@@ -6,7 +6,7 @@
    ====================================================================== */
 
 const APP_NAME = 'Мысли';
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
 
 /* ---------- Даты ---------- */
@@ -108,6 +108,12 @@ function currentTime() {
 function sameDayLastYear(key) {
   const date = dateOf(key);
   return keyOf(new Date(date.getFullYear() - 1, date.getMonth(), date.getDate()));
+}
+
+function addDaysKey(key, delta) {
+  const date = dateOf(key);
+  date.setDate(date.getDate() + delta);
+  return keyOf(date);
 }
 
 function daysWord(count) {
@@ -1429,6 +1435,59 @@ function emptyCard(main, detail) {
     </div>`;
 }
 
+/* ---------- «Вспомнить день» ---------- */
+
+/** Прошлые дни не младше месяца назад — из них и выбирается день. */
+function rememberCandidates() {
+  const today = dateOf(todayKey());
+  const year = today.getFullYear();
+  const month = today.getMonth();
+  const lastDay = new Date(year, month, 0).getDate();
+  const cutoffKey = keyOf(new Date(year, month - 1, Math.min(today.getDate(), lastDay)));
+  return writtenEntries()
+    .filter((entry) => entry.date <= cutoffKey)
+    .slice()
+    .sort((left, right) => left.date.localeCompare(right.date));
+}
+
+function hashString(text) {
+  let hash = 2166136261;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+/** Случайный прошлый день: свой для каждого дня и не повторяет вчерашний. */
+function rememberEntry() {
+  const candidates = rememberCandidates();
+  if (!candidates.length) {
+    return null;
+  }
+
+  const seed = (dayKey) => hashString(dayKey) % candidates.length;
+  let index = seed(todayKey());
+
+  if (candidates.length > 1) {
+    const yesterdayIndex = seed(addDaysKey(todayKey(), -1));
+    if (index === yesterdayIndex) {
+      index = (index + 1) % candidates.length;
+    }
+  }
+
+  return state.entries[candidates[index].date] || null;
+}
+
+function rememberCard(entry) {
+  const preview = previewText(entry);
+  return `<button class="card year-card" data-action="open-day" data-date="${esc(entry.date)}">
+      <span class="caption">ВСПОМНИТЬ ДЕНЬ</span>
+      <span class="row-date">${esc(longDate(entry.date))}${entry.important ? ' ' + ICON_BOOKMARK : ''}</span>
+      <span class="year-text">${esc(preview || 'Текст пока не написан.')}</span>
+    </button>`;
+}
+
 function entryRow(entry, options) {
   const showsMeta = !options || options.showsMeta !== false;
   const title = String(entry.title || '').trim();
@@ -1478,6 +1537,11 @@ function todayView() {
     }
   } else {
     parts.push(emptyCard('Здесь появится запись сегодняшнего дня.', 'Одна мысль, наблюдение или итог — как получится.'));
+  }
+
+  const remembered = rememberEntry();
+  if (remembered) {
+    parts.push(rememberCard(remembered));
   }
 
   parts.push(`<div class="add-row">
