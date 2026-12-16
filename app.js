@@ -6,7 +6,7 @@
    ====================================================================== */
 
 const APP_NAME = 'Мысли';
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
 
 /* ---------- Даты ---------- */
@@ -217,7 +217,8 @@ const state = {
   },
   passcodeDraft: null,
   lockAttempt: '',
-  lockError: ''
+  lockError: '',
+  restoreSheet: false
 };
 
 /* ---------- Хранилище на устройстве ---------- */
@@ -2085,7 +2086,8 @@ function settingsView() {
   const update = state.update;
 
   let backupButtons = `<button class="link" data-action="pick-folder">${backup.handle ? 'Выбрать другую папку' : 'Выбрать папку'}</button>
-    <button class="link" data-action="backup-now">Сохранить копию сейчас</button>`;
+    <button class="link" data-action="backup-now">Сохранить копию сейчас</button>
+    <button class="link" data-action="restore-open">Восстановить из копии</button>`;
   if (backup.status === 'permission') {
     backupButtons = `<button class="link" data-action="backup-permission">Разрешить запись в папку</button>` + backupButtons;
   }
@@ -2489,6 +2491,139 @@ function passcodeSheet() {
     </div>`;
 }
 
+/* ---------- Восстановление из резервной копии ---------- */
+
+function restoreSheetView() {
+  if (!state.restoreSheet) {
+    return '';
+  }
+
+  const handle = state.backup.handle;
+  const parts = [];
+
+  parts.push('<p class="note-line">Откуда взять файл mysli-backup.json</p>');
+
+  if (handle) {
+    parts.push(`<button class="link strong" data-action="restore-folder">Из папки «${esc(state.backup.name)}»</button>`);
+  }
+
+  parts.push('<label class="pill-btn">Из памяти устройства<input type="file" accept=".json,application/json" data-restore hidden></label>');
+  parts.push('<button class="link" data-action="restore-cancel">Отмена</button>');
+
+  return `<div class="sheet-backdrop">
+      <div class="sheet">
+        <header class="sheet-bar">
+          <span class="quiet">Восстановить из копии</span>
+          <span></span>
+        </header>
+        <div class="sheet-body">
+          ${parts.join('')}
+        </div>
+      </div>
+    </div>`;
+}
+
+async function restoreFromFile(file) {
+  if (!file) {
+    return;
+  }
+  let payload = null;
+  try {
+    payload = JSON.parse(await file.text());
+  } catch (error) {
+    payload = null;
+  }
+  await restoreFromPayload(payload);
+}
+
+async function restoreFromFolder() {
+  const handle = state.backup.handle;
+  if (!handle) {
+    return;
+  }
+  try {
+    let permission = await handle.queryPermission({ mode: 'read' });
+    if (permission !== 'granted') {
+      permission = await handle.requestPermission({ mode: 'read' });
+    }
+    if (permission !== 'granted') {
+      state.restoreSheet = false;
+      showToast('Нет разрешения читать выбранную папку.');
+      render();
+      return;
+    }
+    const fileHandle = await handle.getFileHandle('mysli-backup.json');
+    const file = await fileHandle.getFile();
+    await restoreFromFile(file);
+  } catch (error) {
+    state.restoreSheet = false;
+    showToast('В выбранной папке нет файла mysli-backup.json.');
+    render();
+  }
+}
+
+/** Вливает дни из копии: при совпадении дня побеждает более поздняя правка. */
+async function restoreFromPayload(payload) {
+  state.restoreSheet = false;
+  const entries = payload && typeof payload === 'object' ? payload.entries : null;
+
+  if (!entries || typeof entries !== 'object') {
+    showToast('Файл не похож на копию «Мыслей».');
+    render();
+    return;
+  }
+
+  const incoming = {};
+  Object.keys(entries).forEach((key) => {
+    if (!validDayKey(key) || !entries[key] || typeof entries[key] !== 'object') {
+      return;
+    }
+    const entry = normalizeEntry(clone(entries[key]));
+    entry.date = key;
+    incoming[key] = entry;
+  });
+
+  const keys = Object.keys(incoming);
+  if (!keys.length) {
+    showToast('В копии нет записей.');
+    render();
+    return;
+  }
+
+  const confirmed = window.confirm(
+    'Влить копию? Совпавшие дни заменятся более поздней правкой, недостающие дни добавятся.'
+  );
+  if (!confirmed) {
+    render();
+    return;
+  }
+
+  let added = 0;
+  let updated = 0;
+
+  keys.forEach((key) => {
+    const incomingEntry = incoming[key];
+    const current = state.entries[key];
+
+    if (!current) {
+      state.entries[key] = incomingEntry;
+      added += 1;
+      return;
+    }
+
+    const currentTime = current.updatedAt || 0;
+    const incomingTime = incomingEntry.updatedAt || incomingEntry.createdAt || 0;
+    if (incomingTime > currentTime) {
+      state.entries[key] = incomingEntry;
+      updated += 1;
+    }
+  });
+
+  await persist();
+  showToast(`Копия влита: добавлено дней — ${added}, обновлено — ${updated}.`);
+  render();
+}
+
 /* ---------- Сборка экрана ---------- */
 
 function tabButton(tab) {
@@ -2538,7 +2673,8 @@ function shell() {
     ${editorView()}
     ${dayDetailsView()}
     ${noteEditorView()}
-    ${passcodeSheet()}`;
+    ${passcodeSheet()}
+    ${restoreSheetView()}`;
 }
 
 function render(preserveScroll) {
@@ -3034,6 +3170,9 @@ function onClick(event) {
     if (state.noteDraft) {
       state.noteDraft = null;
     }
+    if (state.restoreSheet) {
+      state.restoreSheet = false;
+    }
     render();
     return;
   }
@@ -3182,6 +3321,17 @@ function onClick(event) {
       break;
     case 'backup-now':
       backupNow();
+      break;
+    case 'restore-open':
+      state.restoreSheet = true;
+      render();
+      break;
+    case 'restore-folder':
+      restoreFromFolder();
+      break;
+    case 'restore-cancel':
+      state.restoreSheet = false;
+      render();
       break;
     case 'backup-permission':
       (async () => {
@@ -3366,6 +3516,14 @@ function onChange(event) {
         state.draft.photos = (state.draft.photos || []).concat(photos);
         render();
       });
+    }
+  }
+
+  if (element.dataset && element.dataset.restore) {
+    const file = element.files && element.files[0];
+    element.value = '';
+    if (file) {
+      restoreFromFile(file);
     }
   }
 }
