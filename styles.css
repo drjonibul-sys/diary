@@ -1095,3 +1095,91 @@ mark {
   padding: 12px 14px;
   outline: none;
 }
+
+
+
+/* ---------- Мысли дня ---------- */
+
+.thought-card {
+  margin-top: 14px;
+  gap: 12px;
+}
+
+.thought-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.thought-time {
+  flex: 0 0 auto;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.thought-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.thought-tag {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.thought-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  background: none;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.thought-title {
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.add-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin-top: 6px;
+}
+
+.add-row .quiet-btn {
+  margin-top: 12px;
+}
+
+.meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 0 2px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.meta-row .link {
+  padding: 0;
+}
+
+.title-input.medium {
+  font-size: 22px;
+}

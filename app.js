@@ -6,7 +6,7 @@
    ====================================================================== */
 
 const APP_NAME = 'Мысли';
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
 
 /* ---------- Даты ---------- */
@@ -175,6 +175,7 @@ const state = {
   draft: null,
   hintIndex: 0,
   newTag: '',
+  dayDraft: null,
   noteDraft: null,
   print: null,
   tagMenu: null,
@@ -271,6 +272,9 @@ async function loadState() {
   const stored = await idbGet('entries');
   if (stored && typeof stored === 'object') {
     state.entries = stored;
+    Object.keys(state.entries).forEach((key) => {
+      normalizeEntry(state.entries[key]);
+    });
   }
 
   const handle = await idbGet('backupDir');
@@ -739,6 +743,49 @@ function newEntry(key) {
   };
 }
 
+function newThought() {
+  return {
+    id: uid(),
+    time: currentTime(),
+    title: '',
+    text: '',
+    tags: [],
+    photos: [],
+    createdAt: Date.now()
+  };
+}
+
+function isThoughtEmpty(thought) {
+  if (!thought) {
+    return true;
+  }
+  return String(thought.title || '').trim() === ''
+    && String(thought.text || '').trim() === ''
+    && !(thought.tags && thought.tags.length)
+    && !(thought.photos && thought.photos.length);
+}
+
+function sortedThoughts(entry) {
+  return (entry.thoughts || []).slice().sort((left, right) => {
+    const byTime = String(left.time || '').localeCompare(String(right.time || ''));
+    if (byTime !== 0) {
+      return byTime;
+    }
+    return (left.createdAt || 0) - (right.createdAt || 0);
+  });
+}
+
+/* Все темы дня — из его мыслей. */
+function entryTags(entry) {
+  const all = [];
+  (entry.thoughts || []).forEach((thought) => {
+    (thought.tags || []).forEach((tag) => {
+      all.push(tag);
+    });
+  });
+  return sortedTags(uniqueTags(all));
+}
+
 function isEmpty(entry) {
   if (!entry) {
     return true;
@@ -746,14 +793,52 @@ function isEmpty(entry) {
   const weather = entry.weather || {};
   const hasWeather = weather.temperature !== null && weather.temperature !== undefined && weather.temperature !== ''
     || String(weather.condition || '').trim() !== '';
+  const hasThought = (entry.thoughts || []).some((thought) => !isThoughtEmpty(thought));
   return String(entry.title || '').trim() === ''
-    && String(entry.text || '').trim() === ''
-    && !(entry.photos && entry.photos.length)
+    && !hasThought
     && !(entry.notes && entry.notes.length)
-    && !(entry.tags && entry.tags.length)
     && !entry.mood
     && !entry.important
     && !hasWeather;
+}
+
+/* Старые записи с одним текстом на день превращаются в одну мысль дня. */
+function normalizeEntry(entry) {
+  if (!entry || typeof entry !== 'object') {
+    return entry;
+  }
+
+  if (!Array.isArray(entry.thoughts)) {
+    entry.thoughts = [];
+  }
+  if (!Array.isArray(entry.notes)) {
+    entry.notes = [];
+  }
+  if (!entry.weather || typeof entry.weather !== 'object') {
+    entry.weather = { temperature: null, condition: '', manual: false };
+  }
+
+  const legacyText = String(entry.text || '');
+  const legacyTags = Array.isArray(entry.tags) ? entry.tags : [];
+  const legacyPhotos = Array.isArray(entry.photos) ? entry.photos : [];
+
+  if (entry.thoughts.length === 0 && (legacyText.trim() || legacyTags.length || legacyPhotos.length)) {
+    const created = entry.createdAt ? new Date(entry.createdAt) : dateOf(entry.date);
+    entry.thoughts.push({
+      id: 'legacy-' + entry.date,
+      time: `${pad2(created.getHours())}:${pad2(created.getMinutes())}`,
+      title: '',
+      text: legacyText,
+      tags: legacyTags.slice(),
+      photos: legacyPhotos.slice(),
+      createdAt: entry.createdAt || Date.now()
+    });
+  }
+
+  delete entry.text;
+  delete entry.tags;
+  delete entry.photos;
+  return entry;
 }
 
 function sortedTags(tags) {
@@ -816,9 +901,6 @@ function metaLine(entry) {
   if (weather) {
     parts.push(weather);
   }
-  if (entry.tags && entry.tags.length) {
-    parts.push(sortedTags(entry.tags).map((tag) => `#${tag}`).join('  '));
-  }
   return parts.join('  \u00B7  ');
 }
 
@@ -828,16 +910,24 @@ function rowMeta(entry) {
   if (mood) {
     parts.push(mood);
   }
-  if (entry.tags && entry.tags.length) {
-    parts.push(sortedTags(entry.tags).map((tag) => `#${tag}`).join('  '));
+  const tags = entryTags(entry);
+  if (tags.length) {
+    parts.push(tags.map((tag) => `#${tag}`).join('  '));
   }
   return parts.join('  \u00B7  ');
 }
 
 function previewText(entry) {
-  const main = String(entry.text || '').trim();
-  if (main) {
-    return main;
+  const thoughts = sortedThoughts(entry).filter((thought) => !isThoughtEmpty(thought));
+  for (const thought of thoughts) {
+    const text = String(thought.text || '').trim();
+    if (text) {
+      return text;
+    }
+    const title = String(thought.title || '').trim();
+    if (title) {
+      return title;
+    }
   }
   const note = sortNotes(entry.notes)[0];
   return note ? String(note.text || '').trim() : '';
@@ -906,7 +996,7 @@ function getPosition() {
 }
 
 async function fetchWeather() {
-  if (!state.draft || state.weatherLoading) {
+  if (!state.dayDraft || state.weatherLoading) {
     return;
   }
   state.weatherLoading = true;
@@ -924,10 +1014,10 @@ async function fetchWeather() {
       throw new Error('bad');
     }
     const data = await response.json();
-    if (!state.draft) {
+    if (!state.dayDraft) {
       return;
     }
-    state.draft.weather = {
+    state.dayDraft.weather = {
       temperature: data.current.temperature_2m,
       condition: weatherText(data.current.weather_code),
       manual: false
@@ -1249,17 +1339,55 @@ function back() {
 
 /* ---------- Общие куски разметки ---------- */
 
-function entryCard(entry) {
-  const hasText = String(entry.text || '').trim() !== '';
-  let html = '<div class="card">';
-  html += `<div class="entry-text${hasText ? '' : ' faint'}">${esc(hasText ? entry.text : 'Текст пока не написан.')}</div>`;
-  if (entry.photos && entry.photos.length) {
-    html += '<div class="photo-strip">'
-      + entry.photos.map((photo) => `<img class="photo" src="${esc(photo.src)}" alt="Фото дня">`).join('')
-      + '</div>';
+/* Одна мысль дня: время и темы сверху, заголовок, текст и фотографии. */
+function thoughtCard(entry, thought) {
+  const title = String(thought.title || '').trim();
+  const text = String(thought.text || '').trim();
+  const tags = sortedTags(thought.tags || []);
+  let html = '<div class="card thought-card">';
+
+  html += '<div class="thought-head">';
+  if (thought.time) {
+    html += `<span class="thought-time">${esc(thought.time)}</span>`;
+  }
+  if (tags.length) {
+    html += '<span class="thought-tags">'
+      + tags.map((tag) => `<button class="thought-tag" data-action="open-tag" data-tag="${esc(tag)}">#${esc(tag)}</button>`).join('')
+      + '</span>';
   }
   html += '</div>';
+
+  html += `<button class="thought-body" data-action="edit-thought" data-date="${esc(entry.date)}" data-thought="${esc(thought.id)}">`;
+  if (title) {
+    html += `<span class="thought-title">${esc(title)}</span>`;
+  }
+  html += `<span class="entry-text${text ? '' : ' faint'}">${esc(text || 'Текст пока не написан.')}</span>`;
+  html += '</button>';
+
+  if (thought.photos && thought.photos.length) {
+    html += '<div class="photo-strip">'
+      + thought.photos.map((photo) => `<img class="photo" src="${esc(photo.src)}" alt="Фото дня">`).join('')
+      + '</div>';
+  }
+
+  html += '</div>';
   return html;
+}
+
+function thoughtsBlock(entry) {
+  return sortedThoughts(entry)
+    .filter((thought) => !isThoughtEmpty(thought))
+    .map((thought) => thoughtCard(entry, thought))
+    .join('');
+}
+
+/* Строка «настроение · погода» с тихой правкой дня. */
+function dayMetaRow(entry, key) {
+  const meta = entry ? metaLine(entry) : '';
+  return `<div class="meta-row">
+      ${meta ? `<span>${esc(meta)}</span>` : ''}
+      <button class="link small" data-action="edit-day-details" data-date="${esc(key)}">${meta ? 'изменить' : 'Настроение и погода'}</button>
+    </div>`;
 }
 
 function notesList(entry, clickable) {
@@ -1339,16 +1467,11 @@ function todayView() {
   parts.push(`<h1 class="headline${title ? '' : ' muted'}">${esc(title || 'Что запомнилось сегодня?')}</h1>`);
 
   if (has) {
-    if (String(entry.text || '').trim() || (entry.photos && entry.photos.length)) {
-      parts.push(entryCard(entry));
-    }
+    parts.push(thoughtsBlock(entry));
     if (entry.notes && entry.notes.length) {
       parts.push(notesList(entry, true));
     }
-    const meta = metaLine(entry);
-    if (meta) {
-      parts.push(`<div class="meta-block">${esc(meta)}</div>`);
-    }
+    parts.push(dayMetaRow(entry, key));
     const yearEntry = state.entries[sameDayLastYear(key)];
     if (yearEntry && !isEmpty(yearEntry)) {
       parts.push(yearAgoCard(yearEntry));
@@ -1357,12 +1480,15 @@ function todayView() {
     parts.push(emptyCard('Здесь появится запись сегодняшнего дня.', 'Одна мысль, наблюдение или итог — как получится.'));
   }
 
-  parts.push(`<button class="quiet-btn" data-action="add-note" data-date="${esc(key)}">+ Добавить заметку</button>`);
+  parts.push(`<div class="add-row">
+      <button class="quiet-btn" data-action="add-thought" data-date="${esc(key)}">+ Добавить мысль</button>
+      <button class="quiet-btn" data-action="add-note" data-date="${esc(key)}">+ Добавить заметку</button>
+    </div>`);
   return `<div class="stack">${parts.join('')}</div>`;
 }
 
 function todayWriteBar() {
-  return '<div class="writebar"><button class="primary" data-action="write">Написать</button></div>';
+  return `<div class="writebar"><button class="primary" data-action="add-thought" data-date="${todayKey()}">Написать</button></div>`;
 }
 
 /* ---------- Лента ---------- */
@@ -1481,7 +1607,7 @@ function dayView() {
 
   parts.push(`<div class="page-head">
       <button class="link" data-action="back">\u2039 Назад</button>
-      ${has ? `<button class="link" data-action="edit-day" data-date="${esc(key)}">Изменить</button>` : ''}
+      ${has ? `<button class="link" data-action="edit-day-details" data-date="${esc(key)}">О дне</button>` : ''}
     </div>`);
 
   parts.push(`<div class="row-date">${esc(fullDay(key))}`
@@ -1495,9 +1621,7 @@ function dayView() {
     if (title) {
       parts.push(`<h1 class="headline">${esc(title)}</h1>`);
     }
-    if (String(entry.text || '').trim() || (entry.photos && entry.photos.length)) {
-      parts.push(entryCard(entry));
-    }
+    parts.push(thoughtsBlock(entry));
     if (entry.notes && entry.notes.length) {
       parts.push(notesList(entry, true));
     }
@@ -1505,17 +1629,14 @@ function dayView() {
     if (meta) {
       parts.push(`<div class="meta-block">${esc(meta)}</div>`);
     }
-    if (entry.tags && entry.tags.length) {
-      parts.push(tagChips(sortedTags(entry.tags)));
-    }
-    parts.push(`<div class="tag-add" style="margin-top:20px">
-        <button class="link" data-action="add-note" data-date="${esc(key)}">+ Заметка</button>
-        <label class="pill-btn">Добавить фото<input type="file" accept="image/*" multiple data-photo="day" data-date="${esc(key)}" hidden></label>
+    parts.push(`<div class="add-row">
+        <button class="quiet-btn" data-action="add-thought" data-date="${esc(key)}">+ Добавить мысль</button>
+        <button class="quiet-btn" data-action="add-note" data-date="${esc(key)}">+ Добавить заметку</button>
       </div>`);
     parts.push(`<button class="quiet-btn danger" data-action="delete-day" data-date="${esc(key)}">Удалить день</button>`);
   } else {
     parts.push(emptyCard('В этот день записи нет.', 'Можно написать её задним числом — день сохранит дату.'));
-    parts.push(`<button class="primary narrow" data-action="edit-day" data-date="${esc(key)}">Написать</button>`);
+    parts.push(`<button class="primary narrow" data-action="add-thought" data-date="${esc(key)}">Написать</button>`);
   }
 
   return `<div class="stack">${parts.join('')}</div>`;
@@ -1529,10 +1650,11 @@ function searchEntries(needle) {
     if (String(entry.title || '').toLowerCase().includes(lowered)) {
       return true;
     }
-    if (String(entry.text || '').toLowerCase().includes(lowered)) {
-      return true;
-    }
-    if ((entry.tags || []).some((tag) => tag.toLowerCase().includes(lowered))) {
+    if ((entry.thoughts || []).some((thought) => (
+      String(thought.title || '').toLowerCase().includes(lowered)
+      || String(thought.text || '').toLowerCase().includes(lowered)
+      || (thought.tags || []).some((tag) => tag.toLowerCase().includes(lowered))
+    ))) {
       return true;
     }
     return (entry.notes || []).some((note) => String(note.text || '').toLowerCase().includes(lowered));
@@ -1544,16 +1666,18 @@ function matchingTags(needle) {
   const seen = {};
   const result = [];
   writtenEntries().forEach((entry) => {
-    (entry.tags || []).forEach((tag) => {
-      if (!tag.toLowerCase().includes(lowered)) {
-        return;
-      }
-      const key = tag.toLowerCase();
-      if (seen[key]) {
-        return;
-      }
-      seen[key] = true;
-      result.push(tag);
+    (entry.thoughts || []).forEach((thought) => {
+      (thought.tags || []).forEach((tag) => {
+        if (!tag.toLowerCase().includes(lowered)) {
+          return;
+        }
+        const key = tag.toLowerCase();
+        if (seen[key]) {
+          return;
+        }
+        seen[key] = true;
+        result.push(tag);
+      });
     });
   });
   return result.sort((left, right) => left.localeCompare(right, 'ru', { sensitivity: 'base' }));
@@ -1599,17 +1723,30 @@ function snippetHTML(source, needle) {
 
 function searchSource(entry, needle) {
   const lowered = needle.toLowerCase();
-  if (String(entry.text || '').toLowerCase().includes(lowered)) {
-    return entry.text;
+
+  for (const thought of sortedThoughts(entry)) {
+    if (String(thought.text || '').toLowerCase().includes(lowered)) {
+      return thought.text;
+    }
   }
+  for (const thought of sortedThoughts(entry)) {
+    if (String(thought.title || '').toLowerCase().includes(lowered)) {
+      return thought.title;
+    }
+  }
+
   const note = sortNotes(entry.notes).find((item) => String(item.text || '').toLowerCase().includes(lowered));
   if (note) {
     return note.text;
   }
-  const tag = sortedTags(entry.tags).find((item) => item.toLowerCase().includes(lowered));
-  if (tag) {
-    return '#' + tag;
+
+  for (const thought of sortedThoughts(entry)) {
+    const tag = sortedTags(thought.tags || []).find((item) => item.toLowerCase().includes(lowered));
+    if (tag) {
+      return '#' + tag;
+    }
   }
+
   if (String(entry.title || '').toLowerCase().includes(lowered)) {
     return entry.title;
   }
@@ -1619,7 +1756,7 @@ function searchSource(entry, needle) {
 function searchResultsHTML() {
   const needle = state.search.trim();
   const written = writtenEntries();
-  const hasAnyTag = written.some((entry) => entry.tags && entry.tags.length);
+  const hasAnyTag = written.some((entry) => entryTags(entry).length);
   let html = '';
 
   if (hasAnyTag) {
@@ -1682,7 +1819,9 @@ function searchView() {
 function tagView() {
   const name = String(state.tagName || '');
   const lowered = name.toLowerCase();
-  const tagged = writtenEntries().filter((entry) => (entry.tags || []).some((tag) => tag.toLowerCase() === lowered));
+  const tagged = writtenEntries().filter((entry) => (entry.thoughts || []).some((thought) => (
+    (thought.tags || []).some((tag) => tag.toLowerCase() === lowered)
+  )));
 
   let html = `<div class="page-head">
       <button class="link" data-action="back">\u2039 Назад</button>
@@ -1703,12 +1842,14 @@ function tagView() {
 function tagSummaries() {
   const counts = {};
   writtenEntries().forEach((entry) => {
-    (entry.tags || []).forEach((tag) => {
-      const key = tag.toLowerCase();
-      if (!counts[key]) {
-        counts[key] = { name: tag, count: 0 };
-      }
-      counts[key].count += 1;
+    (entry.thoughts || []).forEach((thought) => {
+      (thought.tags || []).forEach((tag) => {
+        const key = tag.toLowerCase();
+        if (!counts[key]) {
+          counts[key] = { name: tag, count: 0 };
+        }
+        counts[key].count += 1;
+      });
     });
   });
   return Object.values(counts).sort((left, right) => left.name.localeCompare(right.name, 'ru', { sensitivity: 'base' }));
@@ -1797,12 +1938,14 @@ function summaryView() {
 
   const counts = {};
   list.forEach((entry) => {
-    (entry.tags || []).forEach((tag) => {
-      const key = tag.toLowerCase();
-      if (!counts[key]) {
-        counts[key] = { name: tag, count: 0 };
-      }
-      counts[key].count += 1;
+    (entry.thoughts || []).forEach((thought) => {
+      (thought.tags || []).forEach((tag) => {
+        const key = tag.toLowerCase();
+        if (!counts[key]) {
+          counts[key] = { name: tag, count: 0 };
+        }
+        counts[key].count += 1;
+      });
     });
   });
   const topTags = Object.values(counts)
@@ -1933,7 +2076,7 @@ function settingsView() {
     </div>`;
 }
 
-/* ---------- Редактор дня ---------- */
+/* ---------- Редактор мысли ---------- */
 
 function editorView() {
   const draft = state.draft;
@@ -1941,7 +2084,6 @@ function editorView() {
     return '';
   }
   const hint = HINTS[state.hintIndex % HINTS.length];
-  const weather = draft.weather || { temperature: null, condition: '', manual: false };
 
   const photos = draft.photos && draft.photos.length
     ? `<div class="photo-strip">${draft.photos.map((photo, index) => `<span class="thumb"><img class="photo" src="${esc(photo.src)}" alt="Фото дня"><button class="thumb-remove" data-action="remove-photo" data-index="${index}" aria-label="Удалить фото">\u00D7</button></span>`).join('')}</div>`
@@ -1950,6 +2092,61 @@ function editorView() {
   const tags = draft.tags && draft.tags.length
     ? '<div class="chips">' + draft.tags.map((tag) => `<button class="chip tag-chip" data-action="remove-tag" data-tag="${esc(tag)}">#${esc(tag)} <span class="x">\u00D7</span></button>`).join('') + '</div>'
     : '';
+
+  return `<div class="sheet-backdrop">
+      <div class="sheet">
+        <header class="sheet-bar">
+          <span class="quiet">${esc(longDate(draft.date))}</span>
+          <button class="link strong" data-action="save-entry">Готово</button>
+        </header>
+        <div class="sheet-body">
+          <label class="time-row">
+            <span class="quiet">Время</span>
+            <input type="time" data-bind="thoughtTime" value="${esc(draft.time || '')}">
+          </label>
+
+          <input class="title-input medium" data-bind="title" placeholder="Заголовок мысли" value="${esc(draft.title || '')}">
+
+          <div class="hint-row">
+            <button class="hint-btn" data-action="hint"><span>${esc(hint)}</span></button>
+            <button class="icon-btn small" data-action="hint-next" aria-label="Другая подсказка">\u21BB</button>
+          </div>
+
+          <textarea class="text-input" data-bind="text" placeholder="Пишите свободно, как на бумаге.">${esc(draft.text || '')}</textarea>
+
+          <div class="divider"></div>
+
+          <div class="section">
+            <div class="caption">ФОТОГРАФИИ</div>
+            ${photos}
+            <label class="pill-btn">Добавить фото<input type="file" accept="image/*" multiple data-photo="draft" hidden></label>
+          </div>
+
+          <div class="section">
+            <div class="caption">ТЕМЫ</div>
+            ${tags}
+            <div class="tag-add">
+              <input class="plain-input" data-bind="newTag" placeholder="Добавить тему" value="${esc(state.newTag)}" autocomplete="off">
+              <button class="link strong" data-action="add-tag">+</button>
+            </div>
+          </div>
+
+          <div class="divider"></div>
+
+          ${draft.isNew ? '' : '<button class="link danger" data-action="delete-thought">Удалить мысль</button>'}
+        </div>
+      </div>
+    </div>`;
+}
+
+/* ---------- Редактор дня: заголовок, настроение, погода, важный день ---------- */
+
+function dayDetailsView() {
+  const draft = state.dayDraft;
+  if (!draft) {
+    return '';
+  }
+  const weather = draft.weather || { temperature: null, condition: '', manual: false };
 
   const weatherBlock = weather.manual
     ? `<div class="weather-manual">
@@ -1968,40 +2165,16 @@ function editorView() {
   return `<div class="sheet-backdrop">
       <div class="sheet">
         <header class="sheet-bar">
-          <span class="quiet">${esc(longDate(draft.date))}</span>
-          <button class="link strong" data-action="save-entry">Готово</button>
+          <span class="quiet">О дне \u00B7 ${esc(longDate(draft.date))}</span>
+          <button class="link strong" data-action="save-day-details">Готово</button>
         </header>
         <div class="sheet-body">
-          <input class="title-input" data-bind="title" placeholder="Заголовок дня" value="${esc(draft.title || '')}">
-
-          <div class="hint-row">
-            <button class="hint-btn" data-action="hint"><span>${esc(hint)}</span></button>
-            <button class="icon-btn small" data-action="hint-next" aria-label="Другая подсказка">\u21BB</button>
-          </div>
-
-          <textarea class="text-input" data-bind="text" placeholder="Пишите свободно, как на бумаге.">${esc(draft.text || '')}</textarea>
-
-          <div class="divider"></div>
-
-          <div class="section">
-            <div class="caption">ФОТОГРАФИИ</div>
-            ${photos}
-            <label class="pill-btn">Добавить фото<input type="file" accept="image/*" multiple data-photo="draft" hidden></label>
-          </div>
+          <input class="title-input" data-bind="dayTitle" placeholder="Заголовок дня" value="${esc(draft.title || '')}">
 
           <div class="section">
             <div class="caption">НАСТРОЕНИЕ</div>
             <div class="chips">
-              ${MOODS.map((mood) => `<button class="chip${draft.mood === mood.id ? ' active' : ''}" data-action="mood" data-mood="${mood.id}">${esc(mood.title)}</button>`).join('')}
-            </div>
-          </div>
-
-          <div class="section">
-            <div class="caption">ТЕМЫ</div>
-            ${tags}
-            <div class="tag-add">
-              <input class="plain-input" data-bind="newTag" placeholder="Добавить тему" value="${esc(state.newTag)}" autocomplete="off">
-              <button class="link strong" data-action="add-tag">+</button>
+              ${MOODS.map((mood) => `<button class="chip${draft.mood === mood.id ? ' active' : ''}" data-action="day-mood" data-mood="${mood.id}">${esc(mood.title)}</button>`).join('')}
             </div>
           </div>
 
@@ -2015,7 +2188,7 @@ function editorView() {
 
           <label class="switch-row">
             <span>Важный день</span>
-            <input type="checkbox" data-change="important"${draft.important ? ' checked' : ''}>
+            <input type="checkbox" data-change="day-important"${draft.important ? ' checked' : ''}>
           </label>
         </div>
       </div>
@@ -2069,9 +2242,29 @@ function printView() {
     if (meta) {
       html += `<div class="print-meta">${esc(meta)}</div>`;
     }
-    if (String(entry.text || '').trim()) {
-      html += `<div class="print-text">${esc(entry.text.trim())}</div>`;
-    }
+    sortedThoughts(entry)
+      .filter((thought) => !isThoughtEmpty(thought))
+      .forEach((thought) => {
+        const title = String(thought.title || '').trim();
+        const text = String(thought.text || '').trim();
+        const tags = sortedTags(thought.tags || []);
+        let line = '';
+        if (thought.time) {
+          line += `<span>${esc(thought.time)}</span> `;
+        }
+        if (title) {
+          line += `<strong>${esc(title)}</strong>`;
+        }
+        if (tags.length) {
+          line += (line ? ' ' : '') + tags.map((tag) => esc('#' + tag)).join(' ');
+        }
+        if (line) {
+          html += `<div class="print-note">${line}</div>`;
+        }
+        if (text) {
+          html += `<div class="print-text">${esc(text)}</div>`;
+        }
+      });
     sortNotes(entry.notes).forEach((note) => {
       if (String(note.text || '').trim()) {
         html += `<div class="print-note"><span>${esc(note.time)}</span> ${esc(note.text.trim())}</div>`;
@@ -2116,10 +2309,30 @@ function exportText() {
     if (meta) {
       lines.push(meta);
     }
-    if (String(entry.text || '').trim()) {
-      lines.push('');
-      lines.push(entry.text.trim());
-    }
+    sortedThoughts(entry)
+      .filter((thought) => !isThoughtEmpty(thought))
+      .forEach((thought) => {
+        lines.push('');
+        const head = [];
+        if (thought.time) {
+          head.push(thought.time);
+        }
+        const title = String(thought.title || '').trim();
+        if (title) {
+          head.push(title);
+        }
+        if (head.length) {
+          lines.push(head.join('  '));
+        }
+        const tags = sortedTags(thought.tags || []);
+        if (tags.length) {
+          lines.push(tags.map((tag) => '#' + tag).join('  '));
+        }
+        const text = String(thought.text || '').trim();
+        if (text) {
+          lines.push(text);
+        }
+      });
     sortNotes(entry.notes).forEach((note) => {
       if (String(note.text || '').trim()) {
         lines.push('');
@@ -2254,6 +2467,7 @@ function shell() {
       ${tabs}
     </div>
     ${editorView()}
+    ${dayDetailsView()}
     ${noteEditorView()}
     ${passcodeSheet()}`;
 }
@@ -2329,60 +2543,154 @@ function bindAfterRender() {
 
 /* ---------- Действия ---------- */
 
-function openEditor(key) {
-  const existing = state.entries[key];
-  state.draft = existing ? clone(existing) : newEntry(key);
-  if (!state.draft.weather) {
-    state.draft.weather = { temperature: null, condition: '', manual: false };
+/* Открывает редактор мысли: новую или уже записанную. */
+function openEditor(date, thoughtId) {
+  const entry = state.entries[date];
+  const existing = entry && thoughtId
+    ? (entry.thoughts || []).find((thought) => thought.id === thoughtId)
+    : null;
+
+  if (existing) {
+    state.draft = Object.assign(clone(existing), { date, isNew: false });
+  } else {
+    state.draft = Object.assign(newThought(), { date, isNew: true });
   }
+
   state.hintIndex = 0;
   state.newTag = '';
-  state.weatherError = null;
-  state.weatherLoading = false;
+  state.focusBind = 'text';
   render();
 }
 
-async function saveEntry() {
+async function saveThought() {
   const draft = state.draft;
   if (!draft) {
     return;
   }
-  const key = draft.date;
-  const previous = state.entries[key];
+
+  const date = draft.date;
+  const entry = state.entries[date];
   const now = Date.now();
   state.draft = null;
 
-  if (isEmpty(draft)) {
-    if (previous) {
-      delete state.entries[key];
+  const thought = {
+    id: draft.id,
+    time: draft.time || currentTime(),
+    title: String(draft.title || ''),
+    text: String(draft.text || ''),
+    tags: uniqueTags(draft.tags),
+    photos: draft.photos || [],
+    createdAt: draft.createdAt || now
+  };
+
+  if (isThoughtEmpty(thought)) {
+    if (!draft.isNew && entry) {
+      entry.thoughts = (entry.thoughts || []).filter((item) => item.id !== thought.id);
+      entry.updatedAt = now;
+      if (isEmpty(entry)) {
+        delete state.entries[date];
+      }
       await persist();
     }
     render();
     return;
   }
 
-  const entry = {
-    date: key,
-    title: String(draft.title || ''),
-    text: String(draft.text || ''),
-    mood: draft.mood || '',
-    important: !!draft.important,
-    weather: {
-      temperature: normalizeTemp(draft.weather && draft.weather.temperature),
-      condition: String((draft.weather && draft.weather.condition) || '').trim(),
-      manual: !!(draft.weather && draft.weather.manual)
-    },
-    tags: uniqueTags(draft.tags),
-    photos: draft.photos || [],
-    notes: draft.notes || [],
-    createdAt: previous && previous.createdAt ? previous.createdAt : now,
-    updatedAt: now
-  };
+  const target = entry || newEntry(date);
+  target.thoughts = target.thoughts || [];
+  const index = target.thoughts.findIndex((item) => item.id === thought.id);
+  if (index >= 0) {
+    target.thoughts[index] = thought;
+  } else {
+    target.thoughts.push(thought);
+  }
+  target.thoughts = sortedThoughts(target);
+  target.updatedAt = now;
+  state.entries[date] = target;
+  await persist();
+  render();
+}
 
-  if (!previous || JSON.stringify(previous) !== JSON.stringify(entry)) {
-    state.entries[key] = entry;
+async function deleteThought() {
+  const draft = state.draft;
+  if (!draft) {
+    return;
+  }
+  if (!window.confirm('Удалить мысль?')) {
+    return;
+  }
+
+  const date = draft.date;
+  const entry = state.entries[date];
+  state.draft = null;
+
+  if (entry) {
+    entry.thoughts = (entry.thoughts || []).filter((item) => item.id !== draft.id);
+    entry.updatedAt = Date.now();
+    if (isEmpty(entry)) {
+      delete state.entries[date];
+    }
     await persist();
   }
+  render();
+}
+
+/* Настроение, погода, заголовок и важный день — всё того же дня. */
+function openDayDetails(date) {
+  const existing = state.entries[date];
+  const base = existing ? clone(existing) : newEntry(date);
+  state.dayDraft = {
+    date,
+    title: String(base.title || ''),
+    mood: base.mood || '',
+    important: !!base.important,
+    weather: base.weather || { temperature: null, condition: '', manual: false }
+  };
+  state.weatherError = null;
+  state.weatherLoading = false;
+  render();
+}
+
+async function saveDayDetails() {
+  const draft = state.dayDraft;
+  if (!draft) {
+    return;
+  }
+
+  state.dayDraft = null;
+  const date = draft.date;
+  const existing = state.entries[date];
+  const now = Date.now();
+
+  const weather = {
+    temperature: normalizeTemp(draft.weather && draft.weather.temperature),
+    condition: String((draft.weather && draft.weather.condition) || '').trim(),
+    manual: !!(draft.weather && draft.weather.manual)
+  };
+
+  if (!existing) {
+    const entry = newEntry(date);
+    entry.title = String(draft.title || '');
+    entry.mood = draft.mood || '';
+    entry.important = !!draft.important;
+    entry.weather = weather;
+    if (!isEmpty(entry)) {
+      state.entries[date] = entry;
+      await persist();
+    }
+    render();
+    return;
+  }
+
+  existing.title = String(draft.title || '');
+  existing.mood = draft.mood || '';
+  existing.important = !!draft.important;
+  existing.weather = weather;
+  existing.updatedAt = now;
+  if (isEmpty(existing)) {
+    delete state.entries[date];
+  }
+  await persist();
   render();
 }
 
@@ -2525,17 +2833,19 @@ async function renameTag(oldName) {
   }
 
   Object.values(state.entries).forEach((entry) => {
-    if (!entry.tags || !entry.tags.length) {
-      return;
-    }
-    if (!entry.tags.some((tag) => tag.toLowerCase() === old)) {
-      return;
-    }
-    entry.tags = entry.tags.filter((tag) => tag.toLowerCase() !== old);
-    if (!entry.tags.some((tag) => tag.toLowerCase() === cleaned.toLowerCase())) {
-      entry.tags.push(cleaned);
-    }
-    entry.updatedAt = Date.now();
+    (entry.thoughts || []).forEach((thought) => {
+      if (!thought.tags || !thought.tags.length) {
+        return;
+      }
+      if (!thought.tags.some((tag) => tag.toLowerCase() === old)) {
+        return;
+      }
+      thought.tags = thought.tags.filter((tag) => tag.toLowerCase() !== old);
+      if (!thought.tags.some((tag) => tag.toLowerCase() === cleaned.toLowerCase())) {
+        thought.tags.push(cleaned);
+      }
+      entry.updatedAt = Date.now();
+    });
   });
 
   state.tagMenu = null;
@@ -2552,12 +2862,18 @@ async function deleteTag(name) {
   }
   const lowered = name.toLowerCase();
   Object.values(state.entries).forEach((entry) => {
-    if (!entry.tags || !entry.tags.length) {
-      return;
-    }
-    const before = entry.tags.length;
-    entry.tags = entry.tags.filter((tag) => tag.toLowerCase() !== lowered);
-    if (entry.tags.length !== before) {
+    let changed = false;
+    (entry.thoughts || []).forEach((thought) => {
+      if (!thought.tags || !thought.tags.length) {
+        return;
+      }
+      const before = thought.tags.length;
+      thought.tags = thought.tags.filter((tag) => tag.toLowerCase() !== lowered);
+      if (thought.tags.length !== before) {
+        changed = true;
+      }
+    });
+    if (changed) {
       entry.updatedAt = Date.now();
     }
   });
@@ -2608,25 +2924,15 @@ async function readPhotoFiles(files) {
   return result;
 }
 
-async function addDayPhotos(date, files) {
-  const photos = await readPhotoFiles(files);
-  if (!photos.length) {
-    return;
-  }
-  const entry = state.entries[date] || newEntry(date);
-  entry.photos = (entry.photos || []).concat(photos);
-  entry.updatedAt = Date.now();
-  state.entries[date] = entry;
-  await persist();
-  render();
-}
-
 /* ---------- События ---------- */
 
 function onClick(event) {
   if (event.target.classList && event.target.classList.contains('sheet-backdrop')) {
     if (state.draft) {
       state.draft = null;
+    }
+    if (state.dayDraft) {
+      state.dayDraft = null;
     }
     if (state.noteDraft) {
       state.noteDraft = null;
@@ -2646,29 +2952,42 @@ function onClick(event) {
       switchTab(target.dataset.tab);
       break;
     case 'write':
-      openEditor(todayKey());
+      openEditor(todayKey(), null);
       break;
+    case 'add-thought':
     case 'edit-day':
-      openEditor(target.dataset.date);
+      openEditor(target.dataset.date, null);
+      break;
+    case 'edit-thought':
+      openEditor(target.dataset.date, target.dataset.thought);
       break;
     case 'save-entry':
-      saveEntry();
+      saveThought();
       break;
+    case 'delete-thought':
+      deleteThought();
+      break;
+    case 'edit-day-details':
+      openDayDetails(target.dataset.date);
+      break;
+    case 'save-day-details':
+      saveDayDetails();
+      break;
+    case 'day-mood': {
+      if (!state.dayDraft) {
+        break;
+      }
+      const mood = target.dataset.mood;
+      state.dayDraft.mood = state.dayDraft.mood === mood ? '' : mood;
+      render();
+      break;
+    }
     case 'hint':
       insertHint();
       break;
     case 'hint-next':
       nextHint();
       break;
-    case 'mood': {
-      if (!state.draft) {
-        break;
-      }
-      const mood = target.dataset.mood;
-      state.draft.mood = state.draft.mood === mood ? '' : mood;
-      render();
-      break;
-    }
     case 'add-tag':
       addTagToDraft();
       break;
@@ -2682,10 +3001,10 @@ function onClick(event) {
       fetchWeather();
       break;
     case 'weather-manual':
-      if (state.draft) {
-        state.draft.weather = {
-          temperature: state.draft.weather ? state.draft.weather.temperature : null,
-          condition: state.draft.weather ? state.draft.weather.condition : '',
+      if (state.dayDraft) {
+        state.dayDraft.weather = {
+          temperature: state.dayDraft.weather ? state.dayDraft.weather.temperature : null,
+          condition: state.dayDraft.weather ? state.dayDraft.weather.condition : '',
           manual: true
         };
         render();
@@ -2859,12 +3178,21 @@ function onInput(event) {
       state.draft.text = element.value;
     } else if (bind === 'newTag') {
       state.newTag = element.value;
+    } else if (bind === 'thoughtTime') {
+      state.draft.time = element.value;
+    }
+    return;
+  }
+
+  if (state.dayDraft) {
+    if (bind === 'dayTitle') {
+      state.dayDraft.title = element.value;
     } else if (bind === 'weatherTemp') {
-      state.draft.weather = state.draft.weather || { temperature: null, condition: '', manual: true };
-      state.draft.weather.temperature = element.value;
+      state.dayDraft.weather = state.dayDraft.weather || { temperature: null, condition: '', manual: true };
+      state.dayDraft.weather.temperature = element.value;
     } else if (bind === 'weatherCondition') {
-      state.draft.weather = state.draft.weather || { temperature: null, condition: '', manual: true };
-      state.draft.weather.condition = element.value;
+      state.dayDraft.weather = state.dayDraft.weather || { temperature: null, condition: '', manual: true };
+      state.dayDraft.weather.condition = element.value;
     }
     return;
   }
@@ -2910,8 +3238,13 @@ function onChange(event) {
     return;
   }
 
-  if (element.dataset && element.dataset.change === 'important' && state.draft) {
-    state.draft.important = element.checked;
+  if (element.dataset && element.dataset.change === 'day-important' && state.dayDraft) {
+    state.dayDraft.important = element.checked;
+    return;
+  }
+
+  if (element.dataset && element.dataset.bind === 'thoughtTime' && state.draft) {
+    state.draft.time = element.value;
     return;
   }
 
@@ -2922,13 +3255,11 @@ function onChange(event) {
 
   if (element.dataset && element.dataset.photo) {
     const files = element.files;
-    const mode = element.dataset.photo;
-    const date = element.dataset.date;
     element.value = '';
     if (!files || !files.length) {
       return;
     }
-    if (mode === 'draft') {
+    if (element.dataset.photo === 'draft') {
       readPhotoFiles(files).then((photos) => {
         if (!state.draft) {
           return;
@@ -2936,8 +3267,6 @@ function onChange(event) {
         state.draft.photos = (state.draft.photos || []).concat(photos);
         render();
       });
-    } else if (mode === 'day' && date) {
-      addDayPhotos(date, files);
     }
   }
 }
