@@ -6,7 +6,7 @@
    ====================================================================== */
 
 const APP_NAME = 'Мысли';
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '1.10.0';
 const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
 
 /* ---------- Даты ---------- */
@@ -2414,6 +2414,8 @@ function editorView() {
 
           <textarea class="text-input" data-bind="text" placeholder="Пишите свободно, как на бумаге.">${esc(draft.text || '')}</textarea>
 
+          <button class="quiet-btn" data-action="save-thought-file">Сохранить мысль файлом</button>
+
           <div class="divider"></div>
 
           <div class="section">
@@ -2440,8 +2442,273 @@ function editorView() {
     </div>`;
 }
 
-/* ---------- Редактор дня: заголовок, настроение, погода, важный день ---------- */
+/* ---------- Мысль одной мыслью в PDF ---------- */
 
+const PDF_CANVAS_WIDTH = 794;
+const PDF_CANVAS_HEIGHT = 1123;
+const PDF_PAGE_WIDTH = 595;
+const PDF_PAGE_HEIGHT = 842;
+const PDF_MARGIN_LEFT = 72;
+const PDF_MARGIN_RIGHT = 72;
+const PDF_MARGIN_TOP = 90;
+const PDF_MARGIN_BOTTOM = 90;
+const PDF_FONT_STACK = '"New York", "Iowan Old Style", Georgia, "Times New Roman", serif';
+
+function breakLongWord(context, word, maxWidth) {
+  if (context.measureText(word).width <= maxWidth) {
+    return [word];
+  }
+  const pieces = [];
+  let current = '';
+  for (const character of word) {
+    const candidate = current + character;
+    if (current && context.measureText(candidate).width > maxWidth) {
+      pieces.push(current);
+      current = character;
+    } else {
+      current = candidate;
+    }
+  }
+  if (current) {
+    pieces.push(current);
+  }
+  return pieces;
+}
+
+function wrapCanvasLines(context, text, maxWidth) {
+  const result = [];
+  const paragraphs = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+
+  paragraphs.forEach((paragraph) => {
+    const source = paragraph.trim();
+    if (!source) {
+      result.push('');
+      return;
+    }
+    let line = '';
+    source.split(/\s+/).forEach((word) => {
+      breakLongWord(context, word, maxWidth).forEach((piece) => {
+        const candidate = line ? `${line} ${piece}` : piece;
+        if (line && context.measureText(candidate).width > maxWidth) {
+          result.push(line);
+          line = piece;
+        } else {
+          line = candidate;
+        }
+      });
+    });
+    if (line) {
+      result.push(line);
+    }
+  });
+
+  return result;
+}
+
+function buildThoughtPages(draft) {
+  const pages = [];
+  const contentLeft = PDF_MARGIN_LEFT;
+  const contentWidth = PDF_CANVAS_WIDTH - PDF_MARGIN_LEFT - PDF_MARGIN_RIGHT;
+  const top = PDF_MARGIN_TOP;
+  const bottom = PDF_CANVAS_HEIGHT - PDF_MARGIN_BOTTOM;
+
+  let canvas = null;
+  let context = null;
+  let cursor = 0;
+
+  const newPage = () => {
+    canvas = document.createElement('canvas');
+    canvas.width = PDF_CANVAS_WIDTH;
+    canvas.height = PDF_CANVAS_HEIGHT;
+    context = canvas.getContext('2d');
+    context.fillStyle = '#F7F2E8';
+    context.fillRect(0, 0, PDF_CANVAS_WIDTH, PDF_CANVAS_HEIGHT);
+    context.textBaseline = 'alphabetic';
+    cursor = top;
+    pages.push(canvas);
+  };
+
+  const ensureSpace = (height) => {
+    if (cursor + height > bottom) {
+      newPage();
+    }
+  };
+
+  const drawLines = (lines, font, color, lineHeight, spacingAfter) => {
+    lines.forEach((line) => {
+      ensureSpace(lineHeight);
+      context.font = font;
+      context.fillStyle = color;
+      if (line) {
+        context.fillText(line, contentLeft, cursor + lineHeight * 0.8);
+      }
+      cursor += lineHeight;
+    });
+    cursor += spacingAfter || 0;
+  };
+
+  newPage();
+
+  const headerDate = `${longDate(draft.date)} \u00B7 ${draft.time || currentTime()}`;
+  drawLines([headerDate], `13px ${PDF_FONT_STACK}`, '#6F6759', 18, 14);
+
+  const title = String(draft.title || '').trim();
+  if (title) {
+    const font = `600 28px ${PDF_FONT_STACK}`;
+    context.font = font;
+    drawLines(wrapCanvasLines(context, title, contentWidth), font, '#191510', 34, 12);
+  }
+
+  const tags = sortedTags(uniqueTags(draft.tags || []));
+  if (tags.length) {
+    const font = `15px ${PDF_FONT_STACK}`;
+    context.font = font;
+    const tagLine = tags.map((tag) => `#${tag}`).join('   ');
+    drawLines(wrapCanvasLines(context, tagLine, contentWidth), font, '#2B3A55', 22, 14);
+  }
+
+  ensureSpace(20);
+  context.fillStyle = '#DCD2BF';
+  context.fillRect(contentLeft, cursor, contentWidth, 1);
+  cursor += 20;
+
+  const text = String(draft.text || '');
+  if (text.trim()) {
+    const font = `18px ${PDF_FONT_STACK}`;
+    context.font = font;
+    wrapCanvasLines(context, text, contentWidth).forEach((line) => {
+      ensureSpace(29);
+      context.font = font;
+      context.fillStyle = '#191510';
+      if (line) {
+        context.fillText(line, contentLeft, cursor + 22);
+      }
+      cursor += 29;
+    });
+  }
+
+  return pages;
+}
+
+function textBytes(text) {
+  const bytes = new Uint8Array(text.length);
+  for (let index = 0; index < text.length; index += 1) {
+    bytes[index] = text.charCodeAt(index) & 0xFF;
+  }
+  return bytes;
+}
+
+function jpegBytesFromCanvas(canvas) {
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+  const binary = window.atob(dataUrl.split(',')[1]);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
+/** Собирает PDF из страниц-картинок: A4, бумага и серифный текст видны как есть. */
+function buildImagePDF(images) {
+  const chunks = [];
+  let size = 0;
+  const offsets = [];
+
+  const push = (value) => {
+    const bytes = typeof value === 'string' ? textBytes(value) : value;
+    chunks.push(bytes);
+    size += bytes.length;
+  };
+
+  const addObject = (id, writer) => {
+    offsets[id] = size;
+    push(`${id} 0 obj\n`);
+    writer();
+    push('endobj\n');
+  };
+
+  push('%PDF-1.4\n');
+
+  const pageIds = images.map((image, index) => 3 + index * 3);
+  const kids = pageIds.map((id) => `${id} 0 R`).join(' ');
+
+  addObject(1, () => push('<< /Type /Catalog /Pages 2 0 R >>\n'));
+  addObject(2, () => push(`<< /Type /Pages /Kids [${kids}] /Count ${images.length} >>\n`));
+
+  images.forEach((image, index) => {
+    const pageId = 3 + index * 3;
+    const contentId = pageId + 1;
+    const imageId = pageId + 2;
+    const content = `q ${PDF_PAGE_WIDTH} 0 0 ${PDF_PAGE_HEIGHT} 0 0 cm /Im0 Do Q`;
+    const contentBytes = textBytes(content);
+
+    addObject(pageId, () => push(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PDF_PAGE_WIDTH} ${PDF_PAGE_HEIGHT}] `
+      + `/Resources << /ProcSet [/PDF /ImageC] /XObject << /Im0 ${imageId} 0 R >> >> `
+      + `/Contents ${contentId} 0 R >>\n`
+    ));
+
+    addObject(contentId, () => {
+      push(`<< /Length ${contentBytes.length} >>\nstream\n`);
+      push(contentBytes);
+      push('\nendstream\n');
+    });
+
+    addObject(imageId, () => {
+      push(
+        `<< /Type /XObject /Subtype /Image /Width ${image.width} /Height ${image.height} `
+        + `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${image.jpeg.length} >>\nstream\n`
+      );
+      push(image.jpeg);
+      push('\nendstream\n');
+    });
+  });
+
+  const count = 2 + images.length * 3;
+  const xrefOffset = size;
+  push(`xref\n0 ${count + 1}\n`);
+  push('0000000000 65535 f \n');
+  for (let id = 1; id <= count; id += 1) {
+    push(`${String(offsets[id]).padStart(10, '0')} 00000 n \n`);
+  }
+  push(`trailer\n<< /Size ${count + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`);
+
+  const result = new Uint8Array(size);
+  let cursor = 0;
+  chunks.forEach((chunk) => {
+    result.set(chunk, cursor);
+    cursor += chunk.length;
+  });
+  return result;
+}
+
+function saveThoughtFile() {
+  const draft = state.draft;
+  if (!draft) {
+    return;
+  }
+
+  const title = String(draft.title || '').trim();
+  const text = String(draft.text || '').trim();
+  if (!title && !text) {
+    return;
+  }
+
+  const pages = buildThoughtPages(draft);
+  const images = pages.map((canvas) => ({
+    width: canvas.width,
+    height: canvas.height,
+    jpeg: jpegBytesFromCanvas(canvas)
+  }));
+
+  const pdf = buildImagePDF(images);
+  const date = dateOf(draft.date);
+  const label = `${date.getDate()} ${MONTHS_GEN[date.getMonth()]}`;
+  download(`Мысль — ${label}.pdf`, pdf, 'application/pdf');
+  showToast(`Файл «Мысль — ${label}.pdf» готов.`);
+}
+
+/* ---------- Редактор дня: заголовок, настроение, погода, важный день ---------- */
 function dayDetailsView() {
   const draft = state.dayDraft;
   if (!draft) {
@@ -3433,6 +3700,9 @@ function onClick(event) {
       break;
     case 'save-entry':
       saveThought();
+      break;
+    case 'save-thought-file':
+      saveThoughtFile();
       break;
     case 'delete-thought':
       deleteThought();
