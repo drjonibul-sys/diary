@@ -6,7 +6,7 @@
    ====================================================================== */
 
 const APP_NAME = 'Мысли';
-const APP_VERSION = '1.7.1';
+const APP_VERSION = '1.8.0';
 const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
 
 /* ---------- Даты ---------- */
@@ -210,6 +210,7 @@ const state = {
   tagName: null,
   calendarMonth: currentMonth(),
   weekStart: mondayOf(todayKey()),
+  year: new Date().getFullYear(),
   calendarSelected: null,
   summaryMonth: currentMonth(),
   search: '',
@@ -1377,6 +1378,15 @@ function openWeek(dateKey) {
   scrollTop();
 }
 
+function openYear(year) {
+  pushHistory();
+  const target = Number(year);
+  state.year = Number.isFinite(target) && target > 1900 ? target : new Date().getFullYear();
+  state.view = 'year';
+  render();
+  scrollTop();
+}
+
 function back() {
   const previous = state.history.pop();
   if (!previous) {
@@ -1702,6 +1712,7 @@ function calendarView() {
           <span class="cal-links">
             <button class="link small" data-action="open-summary" data-month="${esc(month)}">Итоги</button>
             <button class="link small" data-action="open-week"${state.calendarSelected ? ` data-date="${esc(state.calendarSelected)}"` : ''}>Неделя</button>
+            <button class="link small" data-action="open-year" data-year="${year}">Год</button>
           </span>
         </div>
         <button class="icon-btn" data-action="cal-shift" data-delta="1" aria-label="Следующий месяц">\u203A</button>
@@ -1817,6 +1828,67 @@ function weekView() {
     parts.push('<div class="empty">На этой неделе записей нет.</div>');
   } else {
     parts.push(rows.join('<div class="hairline"></div>'));
+  }
+
+  return `<div class="stack">${parts.join('')}</div>`;
+}
+
+/* ---------- Экран «Год» ---------- */
+
+function yearView() {
+  const year = Number(state.year) || new Date().getFullYear();
+  const parts = [];
+
+  parts.push(`<div class="cal-head">
+      <button class="icon-btn" data-action="year-shift" data-delta="-1" aria-label="Предыдущий год">\u2039</button>
+      <span class="cal-title">${year} год</span>
+      <button class="icon-btn" data-action="year-shift" data-delta="1" aria-label="Следующий год">\u203A</button>
+    </div>`);
+
+  parts.push(`<div class="page-head" style="margin-bottom:2px">
+      <button class="link" data-action="back">\u2039 Назад</button>
+      <span></span>
+    </div>`);
+
+  const entries = writtenEntries().filter((entry) => dateOf(entry.date).getFullYear() === year);
+
+  if (!entries.length) {
+    parts.push('<div class="empty">В этом году записей нет.</div>');
+    return `<div class="stack">${parts.join('')}</div>`;
+  }
+
+  const monthRows = [];
+  let hasAny = false;
+
+  for (let month = 1; month <= 12; month += 1) {
+    const monthKey = `${year}-${pad2(month)}`;
+    const inMonth = entries.filter((entry) => monthOf(entry.date) === monthKey);
+    if (inMonth.length) {
+      hasAny = true;
+    }
+
+    let inner = `<span class="year-month">${esc(MONTHS_NOM[month - 1])}</span>`;
+    if (inMonth.length) {
+      inner += `<span class="year-count">${inMonth.length} ${esc(daysWord(inMonth.length))}</span>`;
+      const days = [];
+      inMonth.forEach((entry) => {
+        if (!days.includes(entry.date)) {
+          days.push(entry.date);
+        }
+      });
+      days.sort();
+      inner += '<span class="year-dots">'
+        + days.slice(0, 5).map(() => '<span class="year-dot"></span>').join('')
+        + '</span>';
+    }
+
+    monthRows.push(`<button class="year-row" data-action="open-summary" data-month="${esc(monthKey)}">${inner}</button>`);
+  }
+
+  if (hasAny) {
+    parts.push(monthRows.join('<div class="hairline"></div>'));
+  } else {
+    parts.push('<div class="empty">В этом году записей нет.</div>');
   }
 
   return `<div class="stack">${parts.join('')}</div>`;
@@ -2769,6 +2841,8 @@ function currentContent() {
       return summaryView();
     case 'week':
       return weekView();
+    case 'year':
+      return yearView();
     default:
       return todayView();
   }
@@ -3418,6 +3492,13 @@ function onClick(event) {
       break;
     case 'week-shift':
       state.weekStart = addDaysKey(state.weekStart || mondayOf(todayKey()), (Number(target.dataset.delta) || 1) * 7);
+      render();
+      break;
+    case 'open-year':
+      openYear(target.dataset.year);
+      break;
+    case 'year-shift':
+      state.year = (Number(state.year) || new Date().getFullYear()) + (Number(target.dataset.delta) || 1);
       render();
       break;
     case 'summary-shift':
