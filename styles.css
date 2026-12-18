@@ -1250,3 +1250,10 @@ mark {
   overflow: hidden;
   overflow-wrap: anywhere;
 }
+
+
+
+.tag-add-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}

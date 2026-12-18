@@ -6,7 +6,7 @@
    ====================================================================== */
 
 const APP_NAME = 'Мысли';
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.7.1';
 const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
 
 /* ---------- Даты ---------- */
@@ -2314,7 +2314,7 @@ function editorView() {
             ${tags}
             <div class="tag-add">
               <input class="plain-input" data-bind="newTag" placeholder="Добавить тему" value="${esc(state.newTag)}" autocomplete="off">
-              <button class="link strong" data-action="add-tag">+</button>
+              <button class="link strong tag-add-btn" data-action="add-tag">Добавить</button>
             </div>
           </div>
 
