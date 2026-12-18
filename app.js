@@ -6,7 +6,7 @@
    ====================================================================== */
 
 const APP_NAME = 'Мысли';
-const APP_VERSION = '1.10.0';
+const APP_VERSION = '1.11.0';
 const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
 
 /* ---------- Даты ---------- */
@@ -1568,6 +1568,22 @@ function entryRow(entry, options) {
   return `<button class="row" data-action="open-day" data-date="${esc(entry.date)}">${inner}</button>`;
 }
 
+/* ---------- Серия дней подряд ---------- */
+
+/** Дни подряд с записями, заканчивая сегодняшним или вчерашним днём. */
+function streakCount() {
+  let key = todayKey();
+  if (!(state.entries[key] && !isEmpty(state.entries[key]))) {
+    key = addDaysKey(key, -1);
+  }
+  let count = 0;
+  while (state.entries[key] && !isEmpty(state.entries[key])) {
+    count += 1;
+    key = addDaysKey(key, -1);
+  }
+  return count;
+}
+
 /* ---------- Экран «Сегодня» ---------- */
 
 function todayView() {
@@ -1582,6 +1598,11 @@ function todayView() {
       : '')
     + '<button class="link small week-link" data-action="open-week">Неделя</button>'
     + '</div>');
+
+  const streak = streakCount();
+  if (streak >= 2) {
+    parts.push(`<div class="streak"><span class="streak-num">${streak}</span> ${esc(daysWord(streak))} подряд</div>`);
+  }
 
   const title = has ? String(entry.title || '').trim() : '';
   parts.push(`<h1 class="headline${title ? '' : ' muted'}">${esc(title || 'Что запомнилось сегодня?')}</h1>`);

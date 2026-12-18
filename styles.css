@@ -1331,3 +1331,33 @@ mark {
   -webkit-appearance: none;
   appearance: none;
 }
+
+
+
+/* ---------- Серия дней ---------- */
+
+.streak {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.streak-num {
+  color: var(--ink);
+  animation: streak-shimmer 3.6s ease-in-out infinite;
+}
+
+@keyframes streak-shimmer {
+  0%, 100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .streak-num {
+    animation: none;
+  }
+}
