@@ -1,13 +1,14 @@
 /* Мысли — сервис-воркер: офлайн-оболочка и свежие обновления с репозитория. */
 
-const VERSION = '1.14.0';
+const VERSION = '1.15.0';
 const CACHE = `mysli-${VERSION}`;
 const SHELL = [
   './',
   './index.html',
   './styles.css',
   './app.js',
-  './manifest.webmanifest'
+  './manifest.webmanifest',
+  './quill-watermark.svg'
 ];
 
 self.addEventListener('install', (event) => {

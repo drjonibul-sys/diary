@@ -2448,7 +2448,9 @@ function editorView() {
             <button class="icon-btn small" data-action="hint-next" aria-label="Другая подсказка">\u21BB</button>
           </div>
 
-          <textarea class="text-input" data-bind="text" placeholder="Пишите свободно, как на бумаге.">${esc(draft.text || '')}</textarea>
+          <div class="text-field">
+            <textarea class="text-input" data-bind="text" placeholder="Пишите свободно, как на бумаге.">${esc(draft.text || '')}</textarea>
+          </div>
 
           <div class="add-row">
             <button class="quiet-btn" data-action="save-thought-file">Сохранить мысль файлом</button>

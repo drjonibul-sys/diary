@@ -779,6 +779,29 @@ mark {
   min-height: 170px;
 }
 
+.text-field {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.text-field::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 6px;
+  width: min(68%, 300px);
+  height: 230px;
+  background: url("quill-watermark.svg") right bottom / contain no-repeat;
+  opacity: 0.07;
+  pointer-events: none;
+}
+
+.text-field .text-input {
+  position: relative;
+  z-index: 1;
+}
+
 .hint-row {
   display: flex;
   align-items: center;
