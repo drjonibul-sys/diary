@@ -6,7 +6,7 @@
    ====================================================================== */
 
 const APP_NAME = 'Мысли';
-const APP_VERSION = '1.13.0';
+const APP_VERSION = '1.14.0';
 const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
 
 /* ---------- Даты ---------- */
@@ -1740,6 +1740,7 @@ function calendarView() {
             <button class="link small" data-action="open-summary" data-month="${esc(month)}">Итоги</button>
             <button class="link small" data-action="open-week"${state.calendarSelected ? ` data-date="${esc(state.calendarSelected)}"` : ''}>Неделя</button>
             <button class="link small" data-action="open-year" data-year="${year}">Год</button>
+            <button class="link small" data-action="calendar-today">Сегодня</button>
           </span>
         </div>
         <button class="icon-btn" data-action="cal-shift" data-delta="1" aria-label="Следующий месяц">\u203A</button>
@@ -3912,6 +3913,11 @@ function onClick(event) {
       break;
     case 'cal-shift':
       state.calendarMonth = shiftMonthKey(state.calendarMonth, Number(target.dataset.delta) || 1);
+      render();
+      break;
+    case 'calendar-today':
+      state.calendarMonth = currentMonth();
+      state.calendarSelected = todayKey();
       render();
       break;
     case 'cal-day':
