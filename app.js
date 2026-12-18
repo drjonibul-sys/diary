@@ -6,7 +6,7 @@
    ====================================================================== */
 
 const APP_NAME = 'Мысли';
-const APP_VERSION = '1.12.0';
+const APP_VERSION = '1.13.0';
 const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
 
 /* ---------- Даты ---------- */
@@ -2449,7 +2449,10 @@ function editorView() {
 
           <textarea class="text-input" data-bind="text" placeholder="Пишите свободно, как на бумаге.">${esc(draft.text || '')}</textarea>
 
-          <button class="quiet-btn" data-action="save-thought-file">Сохранить мысль файлом</button>
+          <div class="add-row">
+            <button class="quiet-btn" data-action="save-thought-file">Сохранить мысль файлом</button>
+            <button class="quiet-btn" data-action="share-thought">Поделиться</button>
+          </div>
 
           <div class="divider"></div>
 
@@ -2741,6 +2744,87 @@ function saveThoughtFile() {
   const label = `${date.getDate()} ${MONTHS_GEN[date.getMonth()]}`;
   download(`Мысль — ${label}.pdf`, pdf, 'application/pdf');
   showToast(`Файл «Мысль — ${label}.pdf» готов.`);
+}
+
+/* ---------- Поделиться мыслью ---------- */
+
+function copyTextFallback(text) {
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.opacity = '0';
+  document.body.appendChild(area);
+  area.select();
+  try {
+    document.execCommand('copy');
+  } catch (error) {
+    /* буфер обмена недоступен */
+  }
+  document.body.removeChild(area);
+}
+
+function thoughtShareText(draft) {
+  const lines = [];
+  lines.push(`${longDate(draft.date)} \u00B7 ${draft.time || currentTime()}`);
+
+  const title = String(draft.title || '').trim();
+  if (title) {
+    lines.push('');
+    lines.push(title);
+  }
+
+  const tags = sortedTags(uniqueTags(draft.tags || []));
+  if (tags.length) {
+    lines.push('');
+    lines.push(tags.map((tag) => `#${tag}`).join('  '));
+  }
+
+  const text = String(draft.text || '').trim();
+  if (text) {
+    lines.push('');
+    lines.push(text);
+  }
+
+  return lines.join('\n');
+}
+
+async function shareThought() {
+  const draft = state.draft;
+  if (!draft) {
+    return;
+  }
+
+  const title = String(draft.title || '').trim();
+  const text = String(draft.text || '').trim();
+  if (!title && !text) {
+    return;
+  }
+
+  const share = thoughtShareText(draft);
+
+  if (typeof navigator.share === 'function') {
+    try {
+      await navigator.share({ title: title || 'Мысль', text: share });
+      return;
+    } catch (error) {
+      if (error && error.name === 'AbortError') {
+        return;
+      }
+    }
+  }
+
+  // Где поделиться нельзя — текст идёт в буфер обмена.
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(share);
+    } else {
+      copyTextFallback(share);
+    }
+  } catch (error) {
+    copyTextFallback(share);
+  }
+  showToast('Текст мысли скопирован в буфер обмена.');
 }
 
 /* ---------- Редактор дня: заголовок, настроение, погода, важный день ---------- */
@@ -3738,6 +3822,9 @@ function onClick(event) {
       break;
     case 'save-thought-file':
       saveThoughtFile();
+      break;
+    case 'share-thought':
+      shareThought();
       break;
     case 'delete-thought':
       deleteThought();
