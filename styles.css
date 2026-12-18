@@ -779,13 +779,17 @@ mark {
   min-height: 170px;
 }
 
-.text-field {
+.app,
+.sheet,
+.lock-screen,
+.print-doc {
   position: relative;
-  display: flex;
-  flex-direction: column;
 }
 
-.text-field::after {
+.app::before,
+.sheet::before,
+.lock-screen::before,
+.print-doc::before {
   content: "";
   position: absolute;
   right: 0;
@@ -793,11 +797,15 @@ mark {
   width: min(68%, 300px);
   height: 230px;
   background: url("quill-watermark.svg") right bottom / contain no-repeat;
-  opacity: 0.07;
+  opacity: 0.08;
   pointer-events: none;
+  z-index: 0;
 }
 
-.text-field .text-input {
+.app > *,
+.sheet > *,
+.lock-screen > *,
+.print-doc > * {
   position: relative;
   z-index: 1;
 }
