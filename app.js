@@ -6,7 +6,7 @@
    ====================================================================== */
 
 const APP_NAME = 'Мысли';
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.9.0';
 const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
 
 /* ---------- Даты ---------- */
@@ -214,6 +214,8 @@ const state = {
   calendarSelected: null,
   summaryMonth: currentMonth(),
   search: '',
+  searchFrom: '',
+  searchTo: '',
   feedFilter: 'all',
   draft: null,
   hintIndex: 0,
@@ -1312,6 +1314,8 @@ function snapshot() {
     calendarSelected: state.calendarSelected,
     summaryMonth: state.summaryMonth,
     search: state.search,
+    searchFrom: state.searchFrom,
+    searchTo: state.searchTo,
     feedFilter: state.feedFilter,
     tagMenu: state.tagMenu
   };
@@ -1917,7 +1921,7 @@ function matchingTags(needle) {
   const lowered = needle.toLowerCase();
   const seen = {};
   const result = [];
-  writtenEntries().forEach((entry) => {
+  writtenEntries().filter(inSearchRange).forEach((entry) => {
     (entry.thoughts || []).forEach((thought) => {
       (thought.tags || []).forEach((tag) => {
         if (!tag.toLowerCase().includes(lowered)) {
@@ -2005,10 +2009,33 @@ function searchSource(entry, needle) {
   return previewText(entry);
 }
 
+/* Границы дат поиска: пустые поля не ограничивают. */
+function inSearchRange(entry) {
+  if (state.searchFrom && entry.date < state.searchFrom) {
+    return false;
+  }
+  if (state.searchTo && entry.date > state.searchTo) {
+    return false;
+  }
+  return true;
+}
+
+function syncSearchResults() {
+  const results = document.getElementById('search-results');
+  if (results) {
+    results.innerHTML = searchResultsHTML();
+  }
+  const clear = document.querySelector('[data-action="search-clear"]');
+  if (clear) {
+    clear.hidden = !(state.search || state.searchFrom || state.searchTo);
+  }
+}
+
 function searchResultsHTML() {
   const needle = state.search.trim();
-  const written = writtenEntries();
-  const hasAnyTag = written.some((entry) => entryTags(entry).length);
+  const hasBounds = !!(state.searchFrom || state.searchTo);
+  const scoped = writtenEntries().filter(inSearchRange);
+  const hasAnyTag = scoped.some((entry) => entryTags(entry).length);
   let html = '';
 
   if (hasAnyTag) {
@@ -2026,9 +2053,14 @@ function searchResultsHTML() {
     }
   }
 
-  const results = needle ? searchEntries(needle) : written.slice(0, 10);
+  const results = needle
+    ? searchEntries(needle).filter(inSearchRange)
+    : scoped.slice(0, 10);
   if (!results.length) {
-    html += `<div class="empty">${esc(needle ? 'Ничего не нашлось.' : 'Пока нет записей.')}</div>`;
+    const message = hasBounds
+      ? 'В этих днях ничего не нашлось.'
+      : (needle ? 'Ничего не нашлось.' : 'Пока нет записей.');
+    html += `<div class="empty">${esc(message)}</div>`;
     return html;
   }
 
@@ -2060,7 +2092,17 @@ function searchView() {
       <div class="search-field">
         ${ICON_SEARCH_SMALL}
         <input id="search-input" type="search" data-bind="search" placeholder="Искать в записях" value="${esc(state.search)}" autocomplete="off">
-        <button class="icon-btn small" data-action="search-clear"${state.search ? '' : ' hidden'} aria-label="Очистить поиск">\u00D7</button>
+        <button class="icon-btn small" data-action="search-clear"${state.search || state.searchFrom || state.searchTo ? '' : ' hidden'} aria-label="Очистить поиск">\u00D7</button>
+      </div>
+      <div class="date-range">
+        <label class="date-range-field">
+          <span class="quiet">от</span>
+          <input type="date" data-bind="searchFrom" value="${esc(state.searchFrom)}">
+        </label>
+        <label class="date-range-field">
+          <span class="quiet">до</span>
+          <input type="date" data-bind="searchTo" value="${esc(state.searchTo)}">
+        </label>
       </div>
       <div id="search-results">${searchResultsHTML()}</div>
     </div>`;
@@ -3507,6 +3549,8 @@ function onClick(event) {
       break;
     case 'search-clear':
       state.search = '';
+      state.searchFrom = '';
+      state.searchTo = '';
       state.focusBind = 'search';
       render();
       break;
@@ -3603,13 +3647,18 @@ function onInput(event) {
 
   if (bind === 'search') {
     state.search = element.value;
-    const results = document.getElementById('search-results');
-    if (results) {
-      results.innerHTML = searchResultsHTML();
-    }
-    const clear = document.querySelector('[data-action="search-clear"]');
-    if (clear) {
-      clear.hidden = !element.value;
+    syncSearchResults();
+    return;
+  }
+
+  if (bind === 'searchFrom' || bind === 'searchTo') {
+    if (element.value === '' || validDayKey(element.value)) {
+      if (bind === 'searchFrom') {
+        state.searchFrom = element.value;
+      } else {
+        state.searchTo = element.value;
+      }
+      syncSearchResults();
     }
     return;
   }

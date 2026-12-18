@@ -1296,3 +1296,38 @@ mark {
   background: var(--ink);
   opacity: 0.75;
 }
+
+
+
+/* ---------- Границы дат в поиске ---------- */
+
+.date-range {
+  display: flex;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.date-range-field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.date-range-field input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  padding: 6px 2px;
+  font-size: 14px;
+  color: var(--text);
+  outline: none;
+  border-radius: 0;
+  -webkit-appearance: none;
+  appearance: none;
+}
