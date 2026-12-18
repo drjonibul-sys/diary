@@ -6,7 +6,7 @@
    ====================================================================== */
 
 const APP_NAME = 'Мысли';
-const APP_VERSION = '1.11.0';
+const APP_VERSION = '1.12.0';
 const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
 
 /* ---------- Даты ---------- */
@@ -216,6 +216,7 @@ const state = {
   search: '',
   searchFrom: '',
   searchTo: '',
+  searchMood: '',
   feedFilter: 'all',
   draft: null,
   hintIndex: 0,
@@ -1316,6 +1317,7 @@ function snapshot() {
     search: state.search,
     searchFrom: state.searchFrom,
     searchTo: state.searchTo,
+    searchMood: state.searchMood,
     feedFilter: state.feedFilter,
     tagMenu: state.tagMenu
   };
@@ -1942,7 +1944,7 @@ function matchingTags(needle) {
   const lowered = needle.toLowerCase();
   const seen = {};
   const result = [];
-  writtenEntries().filter(inSearchRange).forEach((entry) => {
+  writtenEntries().filter(inSearchScope).forEach((entry) => {
     (entry.thoughts || []).forEach((thought) => {
       (thought.tags || []).forEach((tag) => {
         if (!tag.toLowerCase().includes(lowered)) {
@@ -2030,12 +2032,15 @@ function searchSource(entry, needle) {
   return previewText(entry);
 }
 
-/* Границы дат поиска: пустые поля не ограничивают. */
-function inSearchRange(entry) {
+/* Границы дат и настроение поиска: пустые значения не ограничивают. */
+function inSearchScope(entry) {
   if (state.searchFrom && entry.date < state.searchFrom) {
     return false;
   }
   if (state.searchTo && entry.date > state.searchTo) {
+    return false;
+  }
+  if (state.searchMood && entry.mood !== state.searchMood) {
     return false;
   }
   return true;
@@ -2048,14 +2053,14 @@ function syncSearchResults() {
   }
   const clear = document.querySelector('[data-action="search-clear"]');
   if (clear) {
-    clear.hidden = !(state.search || state.searchFrom || state.searchTo);
+    clear.hidden = !(state.search || state.searchFrom || state.searchTo || state.searchMood);
   }
 }
 
 function searchResultsHTML() {
   const needle = state.search.trim();
   const hasBounds = !!(state.searchFrom || state.searchTo);
-  const scoped = writtenEntries().filter(inSearchRange);
+  const scoped = writtenEntries().filter(inSearchScope);
   const hasAnyTag = scoped.some((entry) => entryTags(entry).length);
   let html = '';
 
@@ -2075,12 +2080,17 @@ function searchResultsHTML() {
   }
 
   const results = needle
-    ? searchEntries(needle).filter(inSearchRange)
+    ? searchEntries(needle).filter(inSearchScope)
     : scoped.slice(0, 10);
   if (!results.length) {
-    const message = hasBounds
-      ? 'В этих днях ничего не нашлось.'
-      : (needle ? 'Ничего не нашлось.' : 'Пока нет записей.');
+    let message = 'Пока нет записей.';
+    if (state.searchMood) {
+      message = 'Записей с таким настроением пока нет.';
+    } else if (hasBounds) {
+      message = 'В этих днях ничего не нашлось.';
+    } else if (needle) {
+      message = 'Ничего не нашлось.';
+    }
     html += `<div class="empty">${esc(message)}</div>`;
     return html;
   }
@@ -2113,7 +2123,7 @@ function searchView() {
       <div class="search-field">
         ${ICON_SEARCH_SMALL}
         <input id="search-input" type="search" data-bind="search" placeholder="Искать в записях" value="${esc(state.search)}" autocomplete="off">
-        <button class="icon-btn small" data-action="search-clear"${state.search || state.searchFrom || state.searchTo ? '' : ' hidden'} aria-label="Очистить поиск">\u00D7</button>
+        <button class="icon-btn small" data-action="search-clear"${state.search || state.searchFrom || state.searchTo || state.searchMood ? '' : ' hidden'} aria-label="Очистить поиск">\u00D7</button>
       </div>
       <div class="date-range">
         <label class="date-range-field">
@@ -2124,6 +2134,10 @@ function searchView() {
           <span class="quiet">до</span>
           <input type="date" data-bind="searchTo" value="${esc(state.searchTo)}">
         </label>
+      </div>
+      <div class="chips scroll search-moods">
+        <button class="chip${state.searchMood === '' ? ' active' : ''}" data-action="search-mood" data-mood="">Все</button>
+        ${MOODS.map((mood) => `<button class="chip${state.searchMood === mood.id ? ' active' : ''}" data-action="search-mood" data-mood="${mood.id}">${esc(mood.title)}</button>`).join('')}
       </div>
       <div id="search-results">${searchResultsHTML()}</div>
     </div>`;
@@ -3842,9 +3856,17 @@ function onClick(event) {
       state.search = '';
       state.searchFrom = '';
       state.searchTo = '';
+      state.searchMood = '';
       state.focusBind = 'search';
       render();
       break;
+    case 'search-mood': {
+      const mood = target.dataset.mood || '';
+      state.searchMood = state.searchMood === mood ? '' : mood;
+      state.focusBind = 'search';
+      render();
+      break;
+    }
     case 'tag-menu': {
       const name = target.dataset.tag;
       state.tagMenu = state.tagMenu === name ? null : name;
