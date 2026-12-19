@@ -793,11 +793,11 @@ mark {
   content: "";
   position: absolute;
   right: 0;
-  bottom: 6px;
+  bottom: calc(6px + 92px);
   width: min(68%, 300px);
   height: 230px;
   background: url("quill-watermark.svg") right bottom / contain no-repeat;
-  opacity: 0.5;
+  opacity: 1;
   pointer-events: none;
   z-index: 0;
 }
