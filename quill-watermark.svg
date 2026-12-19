@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="750" height="620" viewBox="310 -25 750 620" fill="none" role="img" aria-labelledby="title desc">
   <title id="title">Перо с чернильной строкой — водяной знак</title>
-  <desc id="desc">Перо стоит вертикальнее (наклон уменьшен на 20%), чернильный след почти горизонтальный, с двумя письменными петлями, и заканчивается у кончика пера. Фон прозрачный.</desc>
+  <desc id="desc">Перо стоит вертикальнее (наклон уменьшен на 20%), чернильный след почти горизонтальный, с двумя письменными петлями, и заканчивается у кончика пера. Все линии пера и чернильного следа имеют чередующуюся штриховую обводку. Фон прозрачный.</desc>
 
-  <g stroke="#0B0A09" stroke-linecap="round" stroke-linejoin="round" fill="none">
+  <g stroke="#0B0A09" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="9 5" fill="none">
 
     <!-- Чернильный след: вход слева -->
     <path d="M372 514L398 511" stroke-width="2.2"/>
