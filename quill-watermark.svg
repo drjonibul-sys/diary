@@ -2,7 +2,7 @@
   <title id="title">Перо с чернильной строкой — водяной знак</title>
   <desc id="desc">Перо стоит вертикальнее (наклон уменьшен на 20%), чернильный след почти горизонтальный, с двумя письменными петлями, и заканчивается у кончика пера. Все линии пера и чернильного следа имеют чередующуюся штриховую обводку. Фон прозрачный.</desc>
 
-  <g stroke="#0B0A09" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="9 5" fill="none">
+  <g stroke="#000000" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="9 5" fill="none">
 
     <!-- Чернильный след: вход слева -->
     <path d="M372 514L398 511" stroke-width="2.2"/>
@@ -25,9 +25,9 @@
     <path d="M645 518L653.4 520" stroke-width="2.6"/>
 
     <!-- Капли -->
-    <circle cx="444" cy="535" r="1.2" fill="#0B0A09" stroke="none"/>
-    <circle cx="505" cy="538" r="0.8" fill="#0B0A09" stroke="none"/>
-    <circle cx="653.4" cy="520" r="3.2" fill="#0B0A09" stroke="none"/>
+    <circle cx="444" cy="535" r="1.2" fill="#000000" stroke="none"/>
+    <circle cx="505" cy="538" r="0.8" fill="#000000" stroke="none"/>
+    <circle cx="653.4" cy="520" r="3.2" fill="#000000" stroke="none"/>
 
     <!-- Перо -->
     <g transform="translate(566.8 0.02) rotate(-2.5) scale(0.57)">
